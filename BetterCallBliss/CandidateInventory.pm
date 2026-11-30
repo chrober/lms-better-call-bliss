@@ -28,9 +28,10 @@ our (
     $inventory_root, $audit_path, $state_path,
     $cached_key, $cached_result, $last_status,
 );
-our ($lms_dbh_override, $worker_child, $worker_progress_path, $worker_membership_count, $snapshot_mode);
+our ($lms_dbh_override, $worker_child, $worker_progress_path, $worker_membership_count, $snapshot_mode, $worker_audit_request);
 my (@async_prepare_queue, $async_prepare_worker);
 my ($fast_memo, $async_generation);
+my ($background_audit, @background_audit_queue, $last_audit_completed_at, $last_audit_state);
 
 use constant ASYNC_CHUNK_ROWS => 250;
 use constant ASYNC_RESUME_DELAY => 0.02;
@@ -82,6 +83,8 @@ sub init {
     $audit_path = $cache_root . '/non-lms-bliss-rows.json';
     $state_path = $inventory_root . '/current.json';
     ($cached_key, $cached_result, $last_status) = (undef, undef, undef);
+    $last_audit_completed_at = undef;
+    $last_audit_state = undef;
     $fast_memo = undef;
     $async_generation++;
     make_path($inventory_root) unless -d $inventory_root;
@@ -396,7 +399,11 @@ sub _load_cached_inventory {
         eval { _write_atomic($keyed_state_path, _json()->encode($state)); 1 }
             or return $miss->('state_migration_failed');
     }
-    my $ledger = _load_ledger();
+    # Current manifests carry this count themselves.  Do not decode the much
+    # larger historical audit on the Lyrion event loop merely to read it.
+    my $ledger = exists($state->{unmatched_row_count}) ? {} : _load_ledger();
+    my @audit_stat = $audit_path ? stat($audit_path) : ();
+    $last_audit_completed_at = @audit_stat ? $audit_stat[9] : undef;
     my $status = {
         ready => 1,
         database_cache_identity => $database_identity,
@@ -404,7 +411,7 @@ sub _load_cached_inventory {
         lms_local_track_count => 0 + ($inventory->{lms_local_track_count} || 0),
         usable_bliss_row_count => 0 + ($inventory->{usable_bliss_row_count} || 0),
         allowed_row_count => scalar(@{$inventory->{allowed_row_ids}}),
-        unmatched_row_count => 0 + ($ledger->{current_unmatched_count} || 0),
+        unmatched_row_count => 0 + ($state->{unmatched_row_count} // $ledger->{current_unmatched_count} // 0),
         candidate_library_id => $candidate_library->{id} || '',
         candidate_library_name => $candidate_library->{name} || 'All tracks',
         candidate_library_track_count => 0 + ($state->{candidate_library_track_count}
@@ -417,6 +424,7 @@ sub _load_cached_inventory {
         inventory_path => $path,
         inventory_sha256 => $sha256,
         audit_path => $audit_path,
+        audit_last_completed_at => $last_audit_completed_at,
         cache_state => 'hit',
     };
     return {
@@ -567,8 +575,8 @@ sub _shared_candidate_rows {
         my $result = Plugins::BlissLibrary::CachedBuild::run(dir => $shared_dir, scope => $scope, source => $source,
             fresh => sub {
                 return 0 unless '' . (Slim::Music::Import->lastScanTime() || 0) eq $scan;
-                return $source->{lyrion_database} eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($lms_path)
-                    && $source->{bliss_database} eq Plugins::BlissLibrary::SourceIdentity::database_fingerprint($bliss_path);
+                return $source->{lyrion_database} eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($lms_path, 'lyrion')
+                    && $source->{bliss_database} eq Plugins::BlissLibrary::SourceIdentity::candidate_fingerprint($bliss_path, 'bliss');
             },
             build => sub { Plugins::BlissLibrary::Builder::build_verified(%build) });
         if ($result->{state} ne 'busy') {
@@ -645,6 +653,7 @@ sub _update_audit {
         schema_version => 1,
         schema_identity => 'non-lms-bliss-row-audit-v1',
         updated_at => $now,
+        completed_at => time(),
         database_cache_identity => $summary->{database_cache_identity},
         lms_scan_time => $summary->{lms_scan_time},
         current_unmatched_count => scalar(@$unmatched),
@@ -661,7 +670,36 @@ sub _lyrion_database_identity {
     my $bundle = _register_shared_bundle();
     local @INC = (File::Spec->catdir($bundle, 'lib'), @INC);
     require Plugins::BlissLibrary::SourceIdentity;
-    return Plugins::BlissLibrary::SourceIdentity::database_fingerprint(_lms_database_path());
+    my $path = _lms_database_path();
+    local $Plugins::BlissLibrary::SourceIdentity::session =
+        Plugins::BlissLibrary::SourceIdentity::begin_session([$path]);
+    my $entry = Plugins::BlissLibrary::SourceIdentity::_check_session($path);
+    my $digest = Digest::SHA->new(256);
+    $digest->add("bettercallbliss-lyrion-identities-v1\n");
+    my @queries = (
+        'SELECT tracks.id, tracks.url, tracks.tracknum, tracks.urlmd5, tracks.musicbrainz_id, tracks.secs, '
+            . 'contributors.id, contributors.musicbrainz_id, contributors.name FROM tracks '
+            . 'LEFT JOIN contributors ON contributors.id = tracks.primary_artist '
+            . 'WHERE tracks.remote = 0 AND tracks.audio = 1 ORDER BY tracks.id',
+        'SELECT tracks.id, contributor_track.role, contributors.id, contributors.musicbrainz_id, contributors.name '
+            . 'FROM contributor_track JOIN tracks ON tracks.id = contributor_track.track '
+            . 'JOIN contributors ON contributors.id = contributor_track.contributor '
+            . 'WHERE tracks.remote = 0 AND tracks.audio = 1 AND contributor_track.role IN (1, 6) '
+            . 'ORDER BY tracks.id, contributor_track.role, contributors.id',
+    );
+    my $json = JSON::XS->new->utf8->canonical;
+    for my $query (@queries) {
+        $digest->add("query\n");
+        my $sth = $entry->{dbh}->prepare($query);
+        $sth->execute;
+        while (my $row = $sth->fetchrow_arrayref) {
+            my $bytes = $json->encode($row);
+            $digest->add(length($bytes) . ':' . $bytes);
+        }
+        $sth->finish;
+    }
+    Plugins::BlissLibrary::SourceIdentity::_check_session($path);
+    return $digest->hexdigest;
 }
 
 sub prepare_from_snapshots {
@@ -682,6 +720,7 @@ sub prepare_from_snapshots {
     local $worker_child = 1;
     local $worker_membership_count;
     local $snapshot_mode = 1;
+    local $worker_audit_request;
     local $inventory_root = File::Spec->catdir($job_dir, 'candidate-inventory');
     local $audit_path = File::Spec->catfile($job_dir, 'non-lms-bliss-rows.json');
     local $state_path = File::Spec->catfile($inventory_root, 'current.json');
@@ -691,6 +730,7 @@ sub prepare_from_snapshots {
         _check_fast_library($candidate_library || {});
         my $value = prepare($capability, $database_identity, $candidate_library);
         $value->{status}->{cache_state} = 'job_snapshot';
+        $value->{audit_request} = $worker_audit_request if $worker_audit_request;
         $value;
     };
     my $error = $@;
@@ -728,12 +768,9 @@ sub prepare {
         ($library_members, $membership_sha256, $membership_count) =
             _candidate_library_membership($candidate_library);
     }
-    my $lyrion_identity;
-    if ($shared_inventory) {
-        $lyrion_identity = $shared_inventory->{source}->{lyrion_database};
-    } else {
-        $lyrion_identity = _lyrion_database_identity();
-    }
+    # Host artifacts also contain durations, artist credits and recording
+    # identities. The shared candidate-only fingerprint does not cover those.
+    my $lyrion_identity = _lyrion_database_identity();
     die 'Lyrion database identity is unavailable' unless defined($lyrion_identity) && length($lyrion_identity);
     $worker_membership_count = $membership_count if $worker_child;
     my $key = join('|', $database_identity, $scan_time,
@@ -915,7 +952,7 @@ sub prepare {
         'SELECT rowid, File, Title, Artist, Album, Ignore IS NOT 1 FROM TracksV2 ORDER BY rowid'
     );
     $sth->execute;
-    my (@allowed, @candidate_identities, @unmatched);
+    my (@allowed, @candidate_identities, @unmatched, @pending_audit);
     my $usable_count = 0;
     my $virtual_library_excluded_bliss_row_count = 0;
     my $bliss_last_yield = time();
@@ -959,6 +996,8 @@ sub prepare {
             && !$ambiguous_folded{$folded}
             && exists $lms_files_folded{$folded}
             ? $lms_files_folded{$folded} : undef;
+        my $defer_audit = $worker_child && defined($database_file) && length($database_file)
+            && !defined($case_variant);
         push @unmatched, {
             row_id => 0 + $row_id,
             database_file => defined $database_file ? $database_file : '',
@@ -967,16 +1006,28 @@ sub prepare {
             album => defined $album ? $album : '',
             reason => defined $case_variant
                 ? 'filename_case_differs_from_lms_catalog'
-                : defined $database_file && length $database_file
+                : $defer_audit ? undef : defined $database_file && length $database_file
                     ? _unmatched_reason($database_file, $roots)
                     : 'missing_bliss_file_identity',
             defined $case_variant
                 ? (related_lms_database_file => $case_variant) : (),
         };
+        push @pending_audit, $#unmatched if $defer_audit;
         _yield_to_lms_if_due(\$bliss_last_yield);
     }
     $sth->finish;
     $dbh->disconnect;
+    my $defer_background_audit = $worker_child && (!$snapshot_mode || $worker_progress_path);
+    if (@pending_audit && !$defer_background_audit) {
+        require Plugins::BetterCallBliss::UnmatchedAudit;
+        my @files = map { $unmatched[$_]->{database_file} } @pending_audit;
+        my $reasons = Plugins::BetterCallBliss::UnmatchedAudit::classify(
+            \@files, sub { _unmatched_reason($_[0], $roots) }, 4,
+        );
+        for my $i (0 .. $#pending_audit) {
+            $unmatched[$pending_audit[$i]]->{reason} = $reasons->[$i];
+        }
+    }
 
     if ($shared_inventory) {
         _assert_shared_rows($shared_inventory, \@allowed);
@@ -1045,7 +1096,14 @@ sub prepare {
         virtual_library_excluded_bliss_row_count =>
             $virtual_library_excluded_bliss_row_count,
     };
-    _update_audit(\@unmatched, $summary, $now);
+    if ($defer_background_audit) {
+        $worker_audit_request = $inventory_root . '/audit-request-' . $$ . '.json';
+        _write_atomic($worker_audit_request, _json()->encode({
+            unmatched => \@unmatched, roots => $roots, summary => $summary, observed_at => $now,
+        }));
+    } else {
+        _update_audit(\@unmatched, $summary, $now);
+    }
 
     $last_status = {
         %$summary,
@@ -1053,6 +1111,7 @@ sub prepare {
         inventory_path => $path,
         inventory_sha256 => $sha256,
         audit_path => $audit_path,
+        audit_last_completed_at => $defer_background_audit ? undef : time(),
         cache_state => 'miss',
     };
     $cached_key = $key;
@@ -1080,6 +1139,7 @@ sub prepare {
         candidate_library_id => $candidate_library->{id} || '',
         candidate_library_membership_sha256 => $membership_sha256,
         candidate_library_track_count => $candidate_library_track_count,
+        unmatched_row_count => scalar(@unmatched),
         membership_track_count => $membership_count,
         virtual_library_excluded_lms_track_count =>
             $lms_track_count - $candidate_library_track_count,
@@ -1260,7 +1320,7 @@ sub _start_next_async_prepare {
                     $result_path, _json()->encode({ok => JSON::XS::true, cache_key => $cached_key,
                         membership_sha256 => $prepared->{status}->{candidate_library_membership_sha256},
                         membership_count => $worker_membership_count,
-                        scan_time => $prepared->{status}->{lms_scan_time}}),
+                        scan_time => $prepared->{status}->{lms_scan_time}, audit_request => $worker_audit_request}),
                 );
             }
             1;
@@ -1345,6 +1405,10 @@ sub _poll_async_prepare {
         $task->{snapshot_finished} = 1;
         $task->{on_error}->('Snapshot inventory preparation cancelled');
     } elsif (ref($outcome) ne 'HASH' || !$outcome->{ok}) {
+        my $request_root = $task->{snapshot_dir}
+            ? File::Spec->catdir($task->{snapshot_dir}, 'candidate-inventory') : $inventory_root;
+        my $request = $request_root . '/audit-request-' . $worker->{pid} . '.json';
+        unlink $request if -f $request && !-l $request;
         $task->{snapshot_finished} = 1 if $task->{snapshot_dir};
         $task->{on_error}->(
             ref($outcome) eq 'HASH' && $outcome->{error}
@@ -1376,6 +1440,11 @@ sub _poll_async_prepare {
             1;
         } or $error = $@ || 'Could not validate job snapshot inventory';
         $task->{snapshot_finished} = 1;
+        if (!$error && $result->{audit_request}) {
+            _start_background_audit(delete($result->{audit_request}), $result->{status},
+                File::Spec->catdir($task->{snapshot_dir}, 'candidate-inventory'),
+                File::Spec->catfile($task->{snapshot_dir}, 'non-lms-bliss-rows.json'));
+        }
         $error ? $task->{on_error}->($error) : $task->{on_done}->($result);
     } else {
         my ($result, $error);
@@ -1408,9 +1477,89 @@ sub _poll_async_prepare {
             _log_cache_hit($last_status);
             1;
         } or $error = $@ || 'Could not load the rebuilt candidate library';
+        if (!$error && $outcome->{audit_request}) {
+            _start_background_audit($outcome->{audit_request}, $result->{status});
+        } elsif ($outcome->{audit_request}) {
+            unlink $outcome->{audit_request};
+        }
         $error ? $task->{on_error}->($error) : $task->{on_done}->($result);
     }
     _start_next_async_prepare();
+}
+
+sub _start_background_audit {
+    my ($request, $status, $root, $target) = @_;
+    $root ||= $inventory_root;
+    $target ||= $audit_path;
+    unless ($request =~ /^\Q$root\E\/audit-request-\d+\.json$/ && -f $request && !-l $request) {
+        $status->{audit_state} = 'failed';
+        $log->warn('Candidate inventory audit request is unavailable');
+        return;
+    }
+    $status->{audit_state} = 'pending';
+    $last_audit_state = 'pending' if $target eq $audit_path;
+    push @background_audit_queue, {request => $request, status => $status, target => $target};
+    _start_next_background_audit();
+}
+
+sub _start_next_background_audit {
+    return if $background_audit || !@background_audit_queue;
+    my $task = shift @background_audit_queue;
+    my $parent_pid = $$;
+    my $job = eval {
+        require Plugins::BetterCallBliss::UnmatchedAudit;
+        Plugins::BetterCallBliss::UnmatchedAudit::start_background([$task->{request}], sub {
+            eval { setpriority(0, 0, 10) };
+            my ($ionice) = grep { -x $_ } qw(/usr/local/bin/ionice /usr/bin/ionice /bin/ionice);
+            system($ionice, '-c', '3', '-p', $$) if $ionice;
+            my $bytes = read_file($_[0], binmode => ':raw');
+            my $data = _json()->decode($bytes);
+            die 'Invalid candidate audit request' unless ref($data) eq 'HASH'
+                && ref($data->{unmatched}) eq 'ARRAY' && ref($data->{roots}) eq 'ARRAY'
+                && ref($data->{summary}) eq 'HASH';
+            my @pending = grep { !defined $data->{unmatched}->[$_]->{reason} } 0 .. $#{$data->{unmatched}};
+            if (@pending) {
+                my @files = map { $data->{unmatched}->[$_]->{database_file} } @pending;
+                my $reasons = Plugins::BetterCallBliss::UnmatchedAudit::classify(
+                    \@files, sub { _unmatched_reason($_[0], $data->{roots}) }, 4);
+                for my $i (0 .. $#pending) {
+                    $data->{unmatched}->[$pending[$i]]->{reason} = $reasons->[$i];
+                }
+            }
+            die 'Candidate audit parent exited' unless getppid() == $parent_pid;
+            local $audit_path = $task->{target};
+            _update_audit($data->{unmatched}, $data->{summary}, $data->{observed_at});
+            return 'complete';
+        }, 1);
+    };
+    unless ($job) {
+        $task->{status}->{audit_state} = 'failed';
+        $last_audit_state = 'failed' if $task->{target} eq $audit_path;
+        $log->warn('Could not start candidate inventory audit: ' . ($@ || 'unknown error'));
+        unlink $task->{request};
+        _start_next_background_audit();
+        return;
+    }
+    $background_audit = {%$task, job => $job};
+    Slim::Utils::Timers::setTimer(undef, time() + 0.25, \&_poll_background_audit);
+}
+
+sub _poll_background_audit {
+    my $task = $background_audit || return;
+    my ($state, undef, $error) = Plugins::BetterCallBliss::UnmatchedAudit::poll_background($task->{job});
+    if ($state eq 'running') {
+        Slim::Utils::Timers::setTimer(undef, time() + 0.25, \&_poll_background_audit);
+        return;
+    }
+    $task->{status}->{audit_state} = $state;
+    $last_audit_state = $state if $task->{target} eq $audit_path;
+    $task->{status}->{audit_last_completed_at} = time() if $state eq 'completed';
+    $last_audit_completed_at = $task->{status}->{audit_last_completed_at}
+        if $state eq 'completed' && $task->{target} eq $audit_path;
+    $log->warn('Candidate inventory audit failed: ' . ($error || 'unknown error')) if $state eq 'failed';
+    unlink $task->{request} if -e $task->{request};
+    $background_audit = undef;
+    _start_next_background_audit();
 }
 
 sub prepare_snapshots_async {
@@ -1529,6 +1678,15 @@ sub prepare_async {
 sub shutdown {
     $async_generation++;
     $fast_memo = undef;
+    if ($background_audit) {
+        Plugins::BetterCallBliss::UnmatchedAudit::cancel_background($background_audit->{job});
+        unlink $background_audit->{request} if -e $background_audit->{request};
+        $background_audit = undef;
+    }
+    for my $task (@background_audit_queue) {
+        unlink $task->{request} if -e $task->{request};
+    }
+    @background_audit_queue = ();
     if ($INC{'Plugins/BlissLibrary/LyrionRefresh.pm'}) {
         my $bundle = File::Spec->catdir(dirname(__FILE__), 'SharedInventory');
         eval { Plugins::BlissLibrary::LyrionRefresh::release($bundle) };
@@ -1546,11 +1704,16 @@ sub shutdown {
 }
 
 sub status {
-    return $last_status || {
+    my $status = $last_status || {
         ready => 0,
         unmatched_row_count => undef,
         audit_path => $audit_path,
     };
+    $status->{audit_last_completed_at} = $last_audit_completed_at if $last_audit_completed_at;
+    $status->{audit_state} = $last_audit_state if defined $last_audit_state;
+    $status->{audit_state} = 'pending' if ($background_audit && $background_audit->{target} eq $audit_path)
+        || grep { $_->{target} eq $audit_path } @background_audit_queue;
+    return $status;
 }
 
 1;

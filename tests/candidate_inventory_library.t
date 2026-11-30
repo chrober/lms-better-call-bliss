@@ -154,6 +154,34 @@ my $library = {
     virtual => 1,
 };
 SKIP: {
+    skip 'requires fork', 3 if $^O eq 'MSWin32';
+    require Plugins::BetterCallBliss::ScanDatabaseSnapshot;
+    my $job = File::Spec->catdir($root, 'slow-scan-audit');
+    mkdir $job or die $!;
+    my $snapshots = Plugins::BetterCallBliss::ScanDatabaseSnapshot::capture_pair($lms_path, $bliss_path, $job);
+    no warnings 'redefine';
+    my $original = \&Plugins::BetterCallBliss::CandidateInventory::_unmatched_reason;
+    local *Plugins::BetterCallBliss::CandidateInventory::_unmatched_reason = sub {
+        Time::HiRes::sleep(5);
+        return $original->(@_);
+    };
+    my ($result, $error, $done);
+    my $started = Time::HiRes::time();
+    Plugins::BetterCallBliss::CandidateInventory::prepare_snapshots_async(
+        {%$capability, database => $snapshots->{bliss}}, 'slow-scan-audit',
+        $library, $snapshots->{lyrion}, $job,
+        sub { $result = shift; $done = 1 }, sub { $error = shift; $done = 1 });
+    my $until = Time::HiRes::time() + 20;
+    while (!$done && Time::HiRes::time() < $until) {
+        my $timer = shift @Slim::Utils::Timers::pending;
+        $timer->() if $timer;
+        Time::HiRes::sleep(0.02);
+    }
+    ok($result && !$error, 'scan snapshot inventory succeeds with a slow audit');
+    cmp_ok(Time::HiRes::time() - $started, '<', 4, 'scan snapshot does not wait for filesystem audit');
+    is($result && $result->{status}->{audit_state}, 'pending', 'scan snapshot audit is reported pending');
+}
+SKIP: {
     skip 'requires fork', 5 if $^O eq 'MSWin32';
     my $shared_lib = File::Spec->catdir($FindBin::Bin, '..', 'BetterCallBliss', 'SharedInventory', 'lib');
     local @INC = ($shared_lib, @INC);
@@ -340,7 +368,7 @@ my ($shared_again, $fingerprint_passes);
 is($shared_again && $shared_again->{state}, 'cached', 'Better Call Bliss reuses the shared inventory');
 like(join("\n", @TestLog::debug), qr/shared inventory: scope=4d2ba37f state=cached key=[0-9a-f]{64}/,
     'debug output identifies the shared inventory cache hit and its key');
-is($fingerprint_passes, 4, 'one preview worker fingerprints each database only once per validation session');
+is($fingerprint_passes || 0, 0, 'shared inventory reuse does not hash whole database files');
 my $missing_shared = eval { Plugins::BetterCallBliss::CandidateInventory::_shared_candidate_rows(
     $capability, $library, $shared_dir, sub { 0 },
 ); 1 };
@@ -455,6 +483,33 @@ is_deeply($disk_cached->{identity_artifact}, $first->{identity_artifact},
 is_deeply($disk_cached->{track_identity_artifact}, $first->{track_identity_artifact},
     'a persisted cache hit retains the hash-bound repeat identity artifact');
 
+{
+    my $audit = File::Spec->catfile($root, 'non-lms-bliss-rows.json');
+    open my $read_audit, '<:raw', $audit or die $!;
+    my $old_bytes = do { local $/; <$read_audit> };
+    close $read_audit;
+    my $old = JSON::XS->new->decode($old_bytes);
+    $old->{current_unmatched_count} = 999;
+    open my $write_audit, '>:raw', $audit or die $!;
+    print {$write_audit} JSON::XS->new->encode($old); close $write_audit;
+    Plugins::BetterCallBliss::CandidateInventory::init($root);
+    my $current = Plugins::BetterCallBliss::CandidateInventory::prepare($capability, 'bliss-fixture-v1', $library);
+    is($current->{status}->{unmatched_row_count}, 1,
+        'cached candidate count does not inherit a stale audit count');
+    open $write_audit, '>:raw', $audit or die $!;
+    print {$write_audit} $old_bytes; close $write_audit;
+}
+
+$Slim::Schema::dbh->do(q{INSERT INTO tracks_persistent(urlmd5, playcount) VALUES ('unrelated-history', 1)});
+my $after_history = Plugins::BetterCallBliss::CandidateInventory::prepare(
+    $capability, 'bliss-fixture-v1', $library,
+);
+like($after_history->{status}->{cache_state}, qr/^(?:memory|hit)$/,
+    'an unrelated listening-history update reuses the host candidate metadata');
+is_deeply($after_history->{track_identity_artifact}, $first->{track_identity_artifact},
+    'an unrelated listening-history update retains artist and recording identities');
+$Slim::Schema::dbh->do(q{DELETE FROM tracks_persistent WHERE urlmd5='unrelated-history'});
+
 my $all_tracks = {id => '', name => 'All tracks', virtual => 0};
 my ($all_result, $snapshot_rebuilds);
 {
@@ -488,7 +543,7 @@ is_deeply($all_result->{track_identity_artifact}, $first->{track_identity_artifa
 my $state_path = Plugins::BetterCallBliss::CandidateInventory::_manifest_path_for_key(
     join('|', 'bliss-fixture-v1', 12345,
         Plugins::BetterCallBliss::CandidateInventory::_media_roots_identity(['/music']),
-        Plugins::BlissLibrary::SourceIdentity::database_fingerprint($lms_path),
+        Plugins::BetterCallBliss::CandidateInventory::_lyrion_database_identity(),
         '4d2ba37f', 1),
 );
 open my $state_fh, '<:raw', $state_path or die "Cannot read $state_path: $!";
@@ -504,6 +559,14 @@ my $root_rebound = Plugins::BetterCallBliss::CandidateInventory::prepare(
 );
 is($root_rebound->{status}->{cache_state}, 'miss',
     'a changed media-root cache identity rebuilds the persisted snapshot');
+
+$Slim::Schema::dbh->do('UPDATE tracks SET secs=300 WHERE id=1');
+my $duration_changed = Plugins::BetterCallBliss::CandidateInventory::prepare(
+    $capability, 'bliss-fixture-v1', $library,
+);
+is($duration_changed->{identities}->[0]->{duration_ms}, 300000,
+    'duration changes refresh host identities even when candidate membership stays the same');
+$Slim::Schema::dbh->do('UPDATE tracks SET secs=234.567 WHERE id=1');
 
 {
     $Slim::Schema::dbh->do(q{UPDATE contributors SET name='Changed Artist' WHERE id=10});
@@ -572,6 +635,107 @@ is(scalar @scope_records, 1, 'successful preview library is remembered for futur
 is($async_result && $async_result->{status}->{allowed_row_count}, 2, 'shared preview keeps the host audit and eligible count');
 ok(scalar(grep { $_ eq 'candidate_inventory stage=CacheHit allowed=2 unmatched=1 audit=' . $root . '/non-lms-bliss-rows.json' } @TestLog::info),
     'background completion retains the existing complete cache-hit log message');
+{
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::CandidateInventory::_load_ledger = sub {
+        die 'the large audit ledger must not be decoded on a cache hit';
+    };
+    my ($result, $error, $done);
+    Plugins::BetterCallBliss::CandidateInventory::prepare_async($capability, 'bliss-fixture-v1', $library,
+        sub { $result = shift; $done = 1 }, sub { $error = shift; $done = 1 });
+    my $until = Time::HiRes::time() + 20;
+    while (!$done && Time::HiRes::time() < $until) {
+        my $timer = shift @Slim::Utils::Timers::pending;
+        $timer->() if $timer;
+        Time::HiRes::sleep(0.02);
+    }
+    ok($result && !$error, 'a current cached inventory loads without decoding the historical audit');
+    diag($error) if $error;
+}
+{
+    no warnings 'redefine';
+    my $original = \&Plugins::BetterCallBliss::CandidateInventory::_unmatched_reason;
+    local *Plugins::BetterCallBliss::CandidateInventory::_unmatched_reason = sub {
+        Time::HiRes::sleep(5);
+        return $original->(@_);
+    };
+    my ($result, $error, $done);
+    my $started = Time::HiRes::time();
+    Plugins::BetterCallBliss::CandidateInventory::prepare_async($capability, 'slow-audit-fixture', $library,
+        sub { $result = shift; $done = 1 }, sub { $error = shift; $done = 1 });
+    my $until = Time::HiRes::time() + 20;
+    while (!$done && Time::HiRes::time() < $until) {
+        my $timer = shift @Slim::Utils::Timers::pending;
+        $timer->() if $timer;
+        Time::HiRes::sleep(0.02);
+    }
+    ok($result && !$error, 'candidate inventory is available even when its audit is slow');
+    cmp_ok(Time::HiRes::time() - $started, '<', 4,
+        'candidate publication does not wait for filesystem audit');
+    is($result && $result->{status}->{audit_state}, 'pending',
+        'new inventory reports its unfinished audit as pending');
+    ok($result && $result->{status}->{audit_last_completed_at},
+        'the previously completed audit remains explicitly dated while the new one runs');
+    my ($warm, $warm_done, $warm_error);
+    Plugins::BetterCallBliss::CandidateInventory::prepare_async($capability, 'slow-audit-fixture', $library,
+        sub { $warm = shift; $warm_done = 1 }, sub { $warm_error = shift; $warm_done = 1 });
+    my $warm_until = Time::HiRes::time() + 4;
+    while (!$warm_done && Time::HiRes::time() < $warm_until) {
+        my $timer = shift @Slim::Utils::Timers::pending;
+        $timer->() if $timer;
+        Time::HiRes::sleep(0.02);
+    }
+    ok($warm && !$warm_error, 'another preview can reuse the inventory while the audit is running');
+    is(Plugins::BetterCallBliss::CandidateInventory::status()->{audit_state}, 'pending',
+        'reused inventory shows the audit is still pending');
+    $until = Time::HiRes::time() + 15;
+    while ($result && ($result->{status}->{audit_state} || '') eq 'pending' && Time::HiRes::time() < $until) {
+        my $timer = shift @Slim::Utils::Timers::pending;
+        $timer->() if $timer;
+        Time::HiRes::sleep(0.02);
+    }
+    is($result && $result->{status}->{audit_state}, 'completed', 'the background audit eventually completes');
+    is(Plugins::BetterCallBliss::CandidateInventory::status()->{audit_state}, 'completed',
+        'the current inventory does not retain a stale pending status after the audit finishes');
+    ok($result && $result->{status}->{audit_last_completed_at} >= $started,
+        'the completed audit exposes a completion timestamp');
+}
+{
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::CandidateInventory::_unmatched_reason = sub {
+        Time::HiRes::sleep(0.5) if $_[0] eq 'older.flac';
+        return 'file_missing_from_configured_music_folders';
+    };
+    my @statuses;
+    for my $entry ([123001, 'older.flac'], [123002, 'newer.flac']) {
+        my ($id, $file) = @$entry;
+        my $path = File::Spec->catfile($root, 'candidate-inventory', "audit-request-$id.json");
+        open my $fh, '>:raw', $path or die $!;
+        print {$fh} JSON::XS->new->encode({
+            unmatched => [{row_id => $id, database_file => $file, title => '', artist => '', album => '', reason => undef}],
+            roots => ['/music'], summary => {database_cache_identity => 'ordering-test', lms_scan_time => 12345},
+            observed_at => Time::HiRes::time(),
+        });
+        close $fh;
+        my $status = {};
+        push @statuses, $status;
+        Plugins::BetterCallBliss::CandidateInventory::_start_background_audit($path, $status);
+    }
+    is($statuses[1]->{audit_state}, 'pending', 'a second audit is queued while the first runs');
+    my $until = Time::HiRes::time() + 15;
+    while (($statuses[1]->{audit_state} || '') eq 'pending' && Time::HiRes::time() < $until) {
+        my $timer = shift @Slim::Utils::Timers::pending;
+        $timer->() if $timer;
+        Time::HiRes::sleep(0.02);
+    }
+    is($statuses[1]->{audit_state}, 'completed', 'the queued audit completes');
+    open my $fh, '<:raw', File::Spec->catfile($root, 'non-lms-bliss-rows.json') or die $!;
+    my $ledger = JSON::XS->new->decode(do { local $/; <$fh> });
+    close $fh;
+    my @active = grep { $_->{active} } @{$ledger->{rows}};
+    is_deeply([map { $_->{database_file} } @active], ['newer.flac'],
+        'an older audit cannot overwrite the newer completed audit');
+}
 {
     no warnings 'redefine';
     local *Plugins::BetterCallBliss::CandidateInventory::_candidate_library_membership = sub {

@@ -1904,3 +1904,19 @@ PLUGIN_BETTERCALLBLISS_RESULT_NO_INCOMPLETE
 PLUGIN_BETTERCALLBLISS_EXTRAS_SAVED_WEIGHTS
 	EN	Saved Extras weights: tempo %s, timbre %s, loudness %s, chroma %s. Used for Static scoring and, when applicable, Adaptive's static fallback.
 	DE	Gespeicherte Extras-Gewichtungen: Tempo %s, Klangfarbe %s, Lautstärke %s, Chroma %s. Sie werden für die statische Bewertung und gegebenenfalls für den statischen Rückgriff bei adaptiver Bewertung verwendet.
+
+PLUGIN_BETTERCALLBLISS_AUDIT_PENDING
+	EN	The filesystem audit is running in the background; any review file is from the previous completed audit.
+	DE	Die Dateiprüfung läuft im Hintergrund; eine vorhandene Prüfdatei stammt von der vorherigen abgeschlossenen Prüfung.
+
+PLUGIN_BETTERCALLBLISS_AUDIT_FAILED
+	EN	The latest filesystem audit failed; any review file is from the previous completed audit.
+	DE	Die letzte Dateiprüfung ist fehlgeschlagen; eine vorhandene Prüfdatei stammt von der vorherigen abgeschlossenen Prüfung.
+
+PLUGIN_BETTERCALLBLISS_AUDIT_LAST_COMPLETED
+	EN	Last completed filesystem audit:
+	DE	Letzte abgeschlossene Dateiprüfung:
+
+PLUGIN_BETTERCALLBLISS_AUDIT_NONE
+	EN	No filesystem audit has completed yet.
+	DE	Es wurde noch keine Dateiprüfung abgeschlossen.

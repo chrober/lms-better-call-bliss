@@ -2,6 +2,7 @@ package Plugins::BetterCallBliss::Web;
 
 use strict;
 use File::Basename qw(basename dirname);
+use POSIX qw(strftime);
 use lib dirname(__FILE__);
 use URI::Escape qw(uri_escape_utf8);
 use Slim::Schema;
@@ -1144,8 +1145,14 @@ sub handler {
     $params->{bettercallbliss_route_context} = _route_context($form);
     $params->{bettercallbliss_defaults} = $defaults;
     $params->{bettercallbliss_capability} = $capability;
-    $params->{bettercallbliss_candidate_inventory}
-        = Plugins::BetterCallBliss::CandidateInventory::status();
+    my $inventory_status = Plugins::BetterCallBliss::CandidateInventory::status();
+    $params->{bettercallbliss_candidate_inventory} = {
+        %$inventory_status,
+        audit_is_pending => ($inventory_status->{audit_state} || '') eq 'pending' ? 1 : 0,
+        audit_is_failed => ($inventory_status->{audit_state} || '') eq 'failed' ? 1 : 0,
+        audit_last_completed_text => $inventory_status->{audit_last_completed_at}
+            ? strftime('%Y-%m-%d %H:%M:%S', localtime($inventory_status->{audit_last_completed_at})) : '',
+    };
     $params->{bettercallbliss_job} = _result_view($job) if $job;
     $params->{bettercallbliss_error} = $error if $error;
     my $content = Slim::Web::HTTP::filltemplatefile($page, $params);

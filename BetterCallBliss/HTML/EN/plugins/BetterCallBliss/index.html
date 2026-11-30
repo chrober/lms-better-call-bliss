@@ -167,6 +167,17 @@
       current LMS library.
     </p>
     <p class="bea-note">
+      [% IF bettercallbliss_candidate_inventory.audit_is_pending %]
+        [% 'PLUGIN_BETTERCALLBLISS_AUDIT_PENDING' | string %]<br>
+      [% ELSIF bettercallbliss_candidate_inventory.audit_is_failed %]
+        [% 'PLUGIN_BETTERCALLBLISS_AUDIT_FAILED' | string %]<br>
+      [% END %]
+      [% IF bettercallbliss_candidate_inventory.audit_last_completed_text %]
+        [% 'PLUGIN_BETTERCALLBLISS_AUDIT_LAST_COMPLETED' | string %]
+        [% bettercallbliss_candidate_inventory.audit_last_completed_text | html %]<br>
+      [% ELSE %]
+        [% 'PLUGIN_BETTERCALLBLISS_AUDIT_NONE' | string %]<br>
+      [% END %]
       Persistent review file:<br>
       <code>[% bettercallbliss_candidate_inventory.audit_path | html %]</code>
     </p>

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.20
+
+- Reuse shared candidate inventories across unrelated listening-history updates.
+- Run unmatched-file diagnostics in the background without delaying previews,
+  and show the status and date of the most recently completed audit.
+
 ## 0.22.19
 
 - Bundle optimizer 0.2.10 with bounded album- and artist-level listening
