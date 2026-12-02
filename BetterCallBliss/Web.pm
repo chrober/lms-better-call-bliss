@@ -3,6 +3,7 @@ package Plugins::BetterCallBliss::Web;
 use strict;
 use File::Basename qw(basename dirname);
 use POSIX qw(strftime);
+use Scalar::Util qw(looks_like_number);
 use lib dirname(__FILE__);
 use URI::Escape qw(uri_escape_utf8);
 use Slim::Schema;
@@ -422,6 +423,9 @@ sub _guidance_stats {
         lastfm_any => 0,
         lastfm_artist => 0,
         lastfm_track => 0,
+        listenbrainz_any => 0,
+        listenbrainz_artist => 0,
+        listenbrainz_track => 0,
         playcount => 0,
         last_played => 0,
         album_playcount => 0,
@@ -429,24 +433,37 @@ sub _guidance_stats {
         album_last_played => 0,
         artist_last_played => 0,
         library_age => 0,
+        other => 0,
         none => 0,
     );
     for my $addition (@{$additions || []}) {
         next unless ref($addition) eq 'HASH';
         $stats{total}++;
         my ($lastfm_any, $lastfm_artist, $lastfm_track, $playcount, $last_played, $library_age) = (0, 0, 0, 0, 0, 0);
+        my ($listenbrainz_any, $listenbrainz_artist, $listenbrainz_track) = (0, 0, 0);
+        my ($any, $other) = (0, 0);
         my %aggregate;
         for my $contribution (@{$addition->{guidance_contributions} || []}) {
             next unless ref($contribution) eq 'HASH';
             my $provider = lc($contribution->{provider_id} || '');
             my $channel = lc($contribution->{channel} || '');
-            if ($provider eq 'lastfm-guidance') {
+            next unless length($provider) && length($channel);
+            next if defined($contribution->{contribution})
+                && looks_like_number($contribution->{contribution})
+                && $contribution->{contribution} == 0;
+            $any = 1;
+            if ($provider eq 'lastfm-guidance' && $channel =~ /^lastfm_(?:track|artist)$/) {
                 $lastfm_any = 1;
                 if ($channel eq 'lastfm_track') {
                     $lastfm_track = 1;
                 } elsif ($channel eq 'lastfm_artist') {
                     $lastfm_artist = 1;
                 }
+            }
+            if ($provider eq 'listenbrainz-guidance') {
+                $listenbrainz_artist = 1 if $channel eq 'listenbrainz_artist';
+                $listenbrainz_track = 1 if $channel eq 'listenbrainz_track';
+                $listenbrainz_any = 1 if $listenbrainz_artist || $listenbrainz_track;
             }
             $playcount = 1 if $provider eq 'library-signals-guidance'
                 && $channel eq 'playcount';
@@ -460,17 +477,59 @@ sub _guidance_stats {
                 $playcount = 1 if $channel =~ /_playcount$/;
                 $last_played = 1 if $channel =~ /_last_played$/;
             }
+            $other = 1 unless ($provider eq 'lastfm-guidance' && $channel =~ /^lastfm_(?:track|artist)$/)
+                || ($provider eq 'listenbrainz-guidance' && $channel =~ /^listenbrainz_(?:track|artist)$/)
+                || ($provider eq 'library-signals-guidance' && $channel =~ /^(?:(?:album|artist)_)?(?:playcount|last_played)$|^library_age$/);
         }
         $stats{lastfm_any}++ if $lastfm_any;
         $stats{lastfm_artist}++ if $lastfm_artist;
         $stats{lastfm_track}++ if $lastfm_track;
+        $stats{listenbrainz_any}++ if $listenbrainz_any;
+        $stats{listenbrainz_artist}++ if $listenbrainz_artist;
+        $stats{listenbrainz_track}++ if $listenbrainz_track;
         $stats{playcount}++ if $playcount;
         $stats{last_played}++ if $last_played;
         $stats{library_age}++ if $library_age;
         $stats{$_}++ for keys %aggregate;
-        $stats{none}++ unless $lastfm_any || $playcount || $last_played || $library_age;
+        $stats{other}++ if $other;
+        $stats{none}++ unless $any;
     }
     return \%stats;
+}
+
+sub _guidance_summary_lines {
+    my ($stats, $options) = @_;
+    $stats ||= {};
+    $options ||= {};
+    my $policies = ref($options->{guidance_provider_policies}) eq 'HASH'
+        ? $options->{guidance_provider_policies} : {};
+    my $lastfm = ref($policies->{lastfm}) eq 'HASH' ? $policies->{lastfm} : undef;
+    my $listenbrainz = ref($policies->{listenbrainz}) eq 'HASH' ? $policies->{listenbrainz} : undef;
+    my $library = ref($policies->{'library-signals'}) eq 'HASH' ? $policies->{'library-signals'} : undef;
+    my @lines;
+    if (($lastfm ? $lastfm->{enabled} : $options->{lastfm_enabled}) || $stats->{lastfm_any}) {
+        push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LASTFM',
+            @$stats{qw(lastfm_any total lastfm_track lastfm_artist)});
+    }
+    if (($listenbrainz && $listenbrainz->{enabled}) || $stats->{listenbrainz_any}) {
+        push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LISTENBRAINZ',
+            @$stats{qw(listenbrainz_any total listenbrainz_track listenbrainz_artist)});
+    }
+    my $effective = $library && ref($library->{effective}) eq 'HASH' ? $library->{effective} : $options;
+    my $library_enabled = $library ? $library->{enabled} : 1;
+    for my $item (
+        ['playcount', [qw(playcount_influence album_playcount_influence artist_playcount_influence)], 'PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PLAYCOUNT'],
+        ['last_played', [qw(last_played_influence album_last_played_influence artist_last_played_influence)], 'PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LAST_PLAYED'],
+        ['library_age', ['library_age_influence'], 'PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LIBRARY_AGE'],
+    ) {
+        my ($field, $influences, $token) = @$item;
+        next unless $stats->{$field} || ($library_enabled && grep { $effective->{$_} } @$influences);
+        push @lines, string($token, $stats->{$field}, $stats->{total});
+    }
+    push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_OTHER', @$stats{qw(other total)})
+        if $stats->{other};
+    push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_NONE', @$stats{qw(none total)});
+    return \@lines;
 }
 
 sub _guidance_summary {
@@ -853,6 +912,9 @@ sub _result_view {
             # optional guidance from the native additions so their structured
             # provider contributions are not lost before the result summary.
             $view->{guidance_stats} = _guidance_stats($job->{additions});
+            $view->{guidance_summary_lines} = _guidance_summary_lines(
+                $view->{guidance_stats}, $job->{options},
+            );
 
             my @decisions;
             for my $decision (@{$preview->{decisions} || []}) {

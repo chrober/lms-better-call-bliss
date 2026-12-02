@@ -294,6 +294,18 @@ like($start, qr/Route members \(2\):.*Seed Artist.*Target Artist/s,
 
 my $result = join "\n",
     @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($job)};
+my $listenbrainz_only = {
+    added_track_count => 1, options => {}, additions => [{
+        track_id => 'lb-track', guidance_contributions => [{
+            provider_id => 'listenbrainz-guidance', channel => 'listenbrainz_artist', contribution => 0.3,
+        }],
+    }],
+};
+my @lb_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_counts($listenbrainz_only);
+is($lb_counts[5], 0, 'ListenBrainz-guided tracks are not counted as neutral');
+my $lb_result = join "\n", @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($listenbrainz_only)};
+like($lb_result, qr/ListenBrainz.*1.*similar-artist/, 'logs identify ListenBrainz guidance');
+unlike($lb_result, qr/1 additions received no enabled guidance/, 'logs do not claim ListenBrainz-guided tracks are unguided');
 like($result, qr/Semantic provider: last\.fm; state fresh; 4 requests, 0 failures/,
     'information log reports provider health');
 like($result, qr/strategy adaptive; 64128 usable library tracks; 64125 eligible candidates.*semantic mode semantic-assisted/,

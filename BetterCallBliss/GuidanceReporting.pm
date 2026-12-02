@@ -20,6 +20,8 @@ sub summary {
             : $channel eq 'library_age' ? 'library-age'
             : $channel eq 'lastfm_track' ? 'Last.fm similar-track'
             : $channel eq 'lastfm_artist' ? 'Last.fm similar-artist'
+            : $channel eq 'listenbrainz_track' ? 'ListenBrainz similar-track'
+            : $channel eq 'listenbrainz_artist' ? 'ListenBrainz similar-artist'
             : ($item->{provider_id} || 'optional guidance') . " $channel";
         my $contribution = 0 + ($item->{contribution} || 0);
         my $effect = $contribution > 0 ? 'boost'

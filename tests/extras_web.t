@@ -1,5 +1,6 @@
 use strict;
 use warnings;
+use utf8;
 use FindBin;
 use File::Path qw(make_path);
 use File::Temp qw(tempdir);
@@ -31,6 +32,13 @@ BEGIN {
             PLUGIN_BETTERCALLBLISS_JOB_TOO_LARGE => { EN => 'This job exceeded the storage limit.', DE => 'Dieser Auftrag überschritt das Speicherlimit.' },
             PLUGIN_BETTERCALLBLISS_DEFAULTS_INVALID_JOB => { EN => 'Saved job settings are no longer valid.', DE => 'Gespeicherte Auftragseinstellungen sind nicht mehr gültig.' },
             PLUGIN_BETTERCALLBLISS_DEFAULTS_NEW_JOB_SETTINGS => { EN => 'These job settings use current plugin defaults:', DE => 'Diese Auftragseinstellungen verwenden die aktuellen Plugin-Standardwerte:' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LASTFM => { EN => 'Last.fm: %s/%s (similar tracks: %s; similar artists: %s).', DE => 'Last.fm: %s/%s (ähnliche Titel: %s; ähnliche Interpreten: %s).' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LISTENBRAINZ => { EN => 'ListenBrainz: %s/%s (similar tracks: %s; similar artists: %s).', DE => 'ListenBrainz: %s/%s (ähnliche Titel: %s; ähnliche Interpreten: %s).' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PLAYCOUNT => { EN => 'Play-count guidance: %s/%s.', DE => 'Wiedergabehäufigkeit: %s/%s.' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LAST_PLAYED => { EN => 'Last-played guidance: %s/%s.', DE => 'Letzte Wiedergabe: %s/%s.' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LIBRARY_AGE => { EN => 'Library-age guidance: %s/%s.', DE => 'Mediatheksalter: %s/%s.' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_NONE => { EN => 'No optional adjustment: %s/%s additions.', DE => 'Keine optionale Gewichtung: %s/%s zusätzliche Titel.' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_OTHER => { EN => 'Other guidance: %s/%s additions.', DE => 'Andere Gewichtung: %s/%s zusätzliche Titel.' },
         );
         my $value = $values{$token}{$language} // $token;
         return @args ? sprintf($value, @args) : $value;
@@ -88,6 +96,43 @@ is($aggregate_stats->{artist_last_played}, 1, 'artist last-played guidance is co
 is($aggregate_stats->{playcount}, 1, 'album play-count contributes to the play-count family summary');
 is($aggregate_stats->{last_played}, 1, 'artist last-played contributes to the last-played family summary');
 is($aggregate_stats->{none}, 1, 'aggregate-supported additions are not reported as unguided');
+my $listenbrainz_stats = Plugins::BetterCallBliss::Web::_guidance_stats([
+    { guidance_contributions => [ {provider_id => 'listenbrainz-guidance', channel => 'listenbrainz_artist'} ] },
+    { guidance_contributions => [ {provider_id => 'listenbrainz-guidance', channel => 'listenbrainz_track'} ] },
+]);
+is($listenbrainz_stats->{listenbrainz_any}, 2, 'ListenBrainz additions are counted');
+is($listenbrainz_stats->{listenbrainz_artist}, 1, 'ListenBrainz artist additions are counted');
+is($listenbrainz_stats->{listenbrainz_track}, 1, 'ListenBrainz track additions are counted');
+is($listenbrainz_stats->{none}, 0, 'ListenBrainz-supported additions are not called unguided');
+my @recent_additions = ((map { { guidance_contributions => [] } } 1 .. 56),
+    (map { { guidance_contributions => [{ provider_id => 'listenbrainz-guidance', channel => 'listenbrainz_artist', contribution => 0.02 }] } } 1 .. 7));
+my $recent_stats = Plugins::BetterCallBliss::Web::_guidance_stats(\@recent_additions);
+my $recent_lines = Plugins::BetterCallBliss::Web::_guidance_summary_lines($recent_stats, {
+    guidance_provider_policies => { lastfm => { enabled => 0 }, 'library-signals' => { enabled => 0 }, listenbrainz => { enabled => 1 } },
+});
+is_deeply($recent_lines, [ 'ListenBrainz: 7/63 (similar tracks: 0; similar artists: 7).', 'No optional adjustment: 56/63 additions.' ],
+    'ListenBrainz-only job shows its influence and omits disabled Last.fm and library signals');
+{
+    local $Slim::Utils::Strings::language = 'DE';
+    is_deeply(Plugins::BetterCallBliss::Web::_guidance_summary_lines($recent_stats, {
+        guidance_provider_policies => { lastfm => { enabled => 0 }, 'library-signals' => { enabled => 0 }, listenbrainz => { enabled => 1 } },
+    }), [ 'ListenBrainz: 7/63 (ähnliche Titel: 0; ähnliche Interpreten: 7).', 'Keine optionale Gewichtung: 56/63 zusätzliche Titel.' ],
+        'German ListenBrainz-only summary shows the correct counts');
+}
+my $enabled_zero_stats = Plugins::BetterCallBliss::Web::_guidance_stats([{ guidance_contributions => [] }]);
+is_deeply(Plugins::BetterCallBliss::Web::_guidance_summary_lines($enabled_zero_stats, {
+    guidance_provider_policies => { lastfm => { enabled => 1 }, 'library-signals' => { enabled => 1, effective => { album_playcount_influence => -50 } }, listenbrainz => { enabled => 1 } },
+}), [ 'Last.fm: 0/1 (similar tracks: 0; similar artists: 0).', 'ListenBrainz: 0/1 (similar tracks: 0; similar artists: 0).', 'Play-count guidance: 0/1.', 'No optional adjustment: 1/1 additions.' ],
+    'enabled sources with no contribution remain visible, including aggregate library signals');
+my $other_stats = Plugins::BetterCallBliss::Web::_guidance_stats([
+    { guidance_contributions => [ {provider_id => 'future-guidance', channel => 'future', contribution => 0.1} ] },
+    { guidance_contributions => [ {provider_id => 'future-guidance', channel => 'future', contribution => 0} ] },
+]);
+is($other_stats->{other}, 1, 'unknown nonzero guidance is counted as other guidance');
+is($other_stats->{none}, 1, 'zero adjustment is not counted as applied guidance');
+is_deeply(Plugins::BetterCallBliss::Web::_guidance_summary_lines($other_stats, {}),
+    ['Other guidance: 1/2 additions.', 'No optional adjustment: 1/2 additions.'],
+    'other guidance is reported without inventing disabled provider activity');
 no warnings 'redefine';
 *Plugins::BetterCallBliss::Web::_playlists = sub { [] };
 *Plugins::BetterCallBliss::Web::_players = sub { [] };

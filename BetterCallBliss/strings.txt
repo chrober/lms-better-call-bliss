@@ -1173,6 +1173,34 @@ PLUGIN_BETTERCALLBLISS_RESULT_GUIDANCE_ADDITIONS_LABEL
 	EN	Optional guidance applied to additions:
 	DE	Optionale Gewichtung der zusätzlichen Titel:
 
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LASTFM
+	EN	Last.fm: %s/%s (similar tracks: %s; similar artists: %s).
+	DE	Last.fm: %s/%s (ähnliche Titel: %s; ähnliche Interpreten: %s).
+
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LISTENBRAINZ
+	EN	ListenBrainz: %s/%s (similar tracks: %s; similar artists: %s).
+	DE	ListenBrainz: %s/%s (ähnliche Titel: %s; ähnliche Interpreten: %s).
+
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PLAYCOUNT
+	EN	Play-count guidance: %s/%s.
+	DE	Wiedergabehäufigkeit: %s/%s.
+
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LAST_PLAYED
+	EN	Last-played guidance: %s/%s.
+	DE	Letzte Wiedergabe: %s/%s.
+
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_LIBRARY_AGE
+	EN	Library-age guidance: %s/%s.
+	DE	Mediatheksalter: %s/%s.
+
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_OTHER
+	EN	Other guidance: %s/%s additions.
+	DE	Andere Gewichtung: %s/%s zusätzliche Titel.
+
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_NONE
+	EN	No optional adjustment: %s/%s additions.
+	DE	Keine optionale Gewichtung: %s/%s zusätzliche Titel.
+
 PLUGIN_BETTERCALLBLISS_RESULT_SOURCE_ORDER_PRESERVED
 	EN	Source order preserved.
 	DE	Reihenfolge der Ausgangstitel beibehalten.
@@ -1252,14 +1280,6 @@ PLUGIN_BETTERCALLBLISS_RESULT_PRESERVED_NOTE
 PLUGIN_BETTERCALLBLISS_REPEAT_IDENTITY_EXPLANATION
 	EN	<b>Any shared credited artist:</b> Tracks count as the same artist if any credited artist matches, including solo and collaboration credits.<br/><br/><b>Primary artist only:</b> Compares only each track's primary artist; guest artists do not create a conflict.<br/><br/><b>Exact Bliss artist credit:</b> Compares the complete artist credit stored in bliss.db. For example, a solo track by David Bowie and a collaboration credited to David Bowie &amp; Queen count as different artists.<br/><br/>The first two options prefer MusicBrainz artist IDs, followed by Lyrion contributor IDs and normalized names.
 	DE	<b>Jeder gemeinsame beteiligte Interpret:</b> Titel gelten als vom selben Interpreten, sobald ein beteiligter Interpret übereinstimmt – auch bei Solotiteln und Zusammenarbeiten.<br/><br/><b>Nur Hauptinterpret:</b> Vergleicht nur den Hauptinterpreten jedes Titels; Gastinterpreten verursachen keinen Konflikt.<br/><br/><b>Exakte Bliss-Interpretenangabe:</b> Vergleicht die vollständige, in bliss.db gespeicherte Interpretenangabe. Ein Solotitel von David Bowie und ein gemeinsamer Titel von David Bowie &amp; Queen gelten beispielsweise als Titel unterschiedlicher Interpreten.<br/><br/>Die ersten beiden Optionen bevorzugen MusicBrainz-Interpreten-IDs, danach Lyrion-Mitwirkenden-IDs und normalisierte Namen.
-
-PLUGIN_BETTERCALLBLISS_GUIDANCE_SUMMARY_ONE
-	EN	%s of %s addition used Last.fm guidance (%s similar-track, %s similar-artist); %s used play-count guidance; %s used last-played guidance; %s used library-age guidance; %s had no optional guidance adjustment.
-	DE	Bei %s von %s zusätzlichen Titeln wirkte die Last.fm-Gewichtung (%s ähnliche Titel, %s ähnliche Interpreten); bei %s der Wiedergabezähler; bei %s der Zeitpunkt der letzten Wiedergabe; bei %s das Mediatheksalter; bei %s wirkte keine optionale Gewichtung.
-
-PLUGIN_BETTERCALLBLISS_GUIDANCE_SUMMARY_MANY
-	EN	%s of %s additions used Last.fm guidance (%s similar-track, %s similar-artist); %s used play-count guidance; %s used last-played guidance; %s used library-age guidance; %s had no optional guidance adjustment.
-	DE	Bei %s von %s zusätzlichen Titeln wirkte die Last.fm-Gewichtung (%s ähnliche Titel, %s ähnliche Interpreten); bei %s der Wiedergabezähler; bei %s der Zeitpunkt der letzten Wiedergabe; bei %s das Mediatheksalter; bei %s wirkte keine optionale Gewichtung.
 
 PLUGIN_BETTERCALLBLISS_GUIDANCE_AGGREGATE_SUMMARY
 	EN	Of these additions, album play counts influenced %s, artist play counts %s, album last-played dates %s, and artist last-played dates %s.

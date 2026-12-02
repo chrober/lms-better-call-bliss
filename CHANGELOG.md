@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.21
+
+- Report enabled guidance providers and their actual contributions in preview summaries.
+- Recognize ListenBrainz guidance in preview results and diagnostics.
+
 ## 0.22.20
 
 - Reuse shared candidate inventories across unrelated listening-history updates.

@@ -1635,10 +1635,8 @@
         [% END %]
         [% IF bettercallbliss_job.guidance_stats.total %]
           <p class="bea-note"><b>[% "PLUGIN_BETTERCALLBLISS_RESULT_GUIDANCE_ADDITIONS_LABEL" | string %]</b>
-            [% IF bettercallbliss_job.guidance_stats.total == 1 %]
-              [% 'PLUGIN_BETTERCALLBLISS_GUIDANCE_SUMMARY_ONE' | string(bettercallbliss_job.guidance_stats.lastfm_any, bettercallbliss_job.guidance_stats.total, bettercallbliss_job.guidance_stats.lastfm_track, bettercallbliss_job.guidance_stats.lastfm_artist, bettercallbliss_job.guidance_stats.playcount, bettercallbliss_job.guidance_stats.last_played, bettercallbliss_job.guidance_stats.library_age, bettercallbliss_job.guidance_stats.none) | html %]
-            [% ELSE %]
-              [% 'PLUGIN_BETTERCALLBLISS_GUIDANCE_SUMMARY_MANY' | string(bettercallbliss_job.guidance_stats.lastfm_any, bettercallbliss_job.guidance_stats.total, bettercallbliss_job.guidance_stats.lastfm_track, bettercallbliss_job.guidance_stats.lastfm_artist, bettercallbliss_job.guidance_stats.playcount, bettercallbliss_job.guidance_stats.last_played, bettercallbliss_job.guidance_stats.library_age, bettercallbliss_job.guidance_stats.none) | html %]
+            [% FOREACH guidance_line = bettercallbliss_job.guidance_summary_lines %]
+              [% guidance_line | html %]
             [% END %]
           </p>
           [% IF bettercallbliss_job.guidance_stats.album_playcount || bettercallbliss_job.guidance_stats.artist_playcount || bettercallbliss_job.guidance_stats.album_last_played || bettercallbliss_job.guidance_stats.artist_last_played %]
