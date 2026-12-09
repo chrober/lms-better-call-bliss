@@ -59,7 +59,7 @@ Use a snapshot of your player queue, work with the upcoming tracks, and send a n
 - **Flexible destinations:** Create a verified copy of a playlist, overwrite the source where available, or replace, append to, or insert tracks into a player's queue. Optional start playback is supported.
 - **Repeat rules remain hard constraints:** The optimizer checks track, artist, and album spacing rather than treating them as soft preferences.
 - **Configurable search:** Choose Fast, Balanced, or Thorough searches, plus Normal or Cautious automatic bridge handling.
-- **Optional personalized and contextual guidance:** Use a learned matrix from Bliss Mixer Lab or enable separate guidance providers for listening history or Last.fm information.
+- **Optional personalized and contextual guidance:** Use a learned matrix from Bliss Mixer Lab or enable separate guidance providers for listening history and music similarity.
 
 See [Playlist optimization modes and options](ALGORITHMS.md) for the algorithms, options, supported combinations, and the distinction between implemented and planned modes.
 
@@ -74,6 +74,7 @@ Better Call Bliss complements [Bliss Mixer](https://github.com/CDrummond/lms-bli
 | [Bliss Mixer Lab](https://github.com/chrober/lms-blissmixer-lab) | Optional learned matrix and learned-blend preference | No |
 | [Library Signals](https://github.com/chrober/lms-guidance-library-signals) | Optional preferences based on play count, last played, and library age | No |
 | [Last.fm Guidance](https://github.com/chrober/lms-guidance-lastfm) | Optional related-track and related-artist information | No |
+| [ListenBrainz Guidance](https://github.com/chrober/lms-guidance-listenbrainz) | Optional related-recording and related-artist information | No |
 
 The separate **Bliss Guidance** plugins are passive providers: installing them alone does not change any playlist or queue. Better Call Bliss discovers compatible providers automatically but keeps each one disabled until you explicitly enable it. Depending on the workflow and settings, they can influence candidate shortlisting and ranking within the Bliss-eligible local pool; Bliss acoustic similarity and hard constraints still apply.
 
@@ -139,7 +140,7 @@ flowchart LR
     Shortcut --> Optimizer
     Bliss["Bliss Mixer<br/>bliss.db"] -.-> Optimizer
     Lab["Optional Bliss Mixer Lab"] -.-> Optimizer
-    Guidance["Optional Library Signals / Last.fm"] -.-> Optimizer
+    Guidance["Optional guidance providers"] -.-> Optimizer
 
     Optimizer -->|"Editor jobs"| Preview["Read-only preview<br/>User accepts"]
     Preview --> Playlist["Saved playlist"]
