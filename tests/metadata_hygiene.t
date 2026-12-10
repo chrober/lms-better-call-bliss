@@ -2,7 +2,7 @@ use strict;
 use warnings;
 use FindBin;
 use File::Spec;
-use Test::More tests => 167;
+use Test::More tests => 171;
 
 my $root = File::Spec->catdir($FindBin::Bin, '..');
 my $plugin = File::Spec->catdir($root, 'BetterCallBliss');
@@ -31,6 +31,18 @@ my $classic_web_icon = File::Spec->catfile(
 );
 ok(-f $classic_web_icon,
     'declared icon exists in the classic-web plugin tree');
+
+my $web = slurp(File::Spec->catfile($plugin, 'Web.pm'));
+my ($web_icon) = $web =~ m{my \$icon\s*=\s*'([^']+)';};
+(my $expected_web_icon = $icon) =~ s{\.png$}{_svg.png};
+is($web_icon, $expected_web_icon,
+    'Extras icon uses the Material Skin custom SVG naming convention');
+(my $web_icon_path = $classic_web_icon) =~ s{\.png$}{_svg.png};
+(my $svg_icon_path = $classic_web_icon) =~ s{\.png$}{.svg};
+ok(-f $web_icon_path, 'Extras fallback PNG exists');
+ok(-f $svg_icon_path, 'corresponding custom SVG exists');
+is(slurp($web_icon_path), slurp($classic_web_icon),
+    'Extras and metadata PNGs contain identical image data');
 
 my $strings_path = File::Spec->catfile($plugin, 'strings.txt');
 my $strings = slurp($strings_path);
