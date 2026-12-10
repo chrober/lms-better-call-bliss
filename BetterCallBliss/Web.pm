@@ -34,7 +34,7 @@ my $log = Slim::Utils::Log::logger('plugin.bettercallbliss');
 my $plugin_prefs = preferences('plugin.bettercallbliss');
 my $page = 'plugins/BetterCallBliss/index.html';
 my $icon =
-    'plugins/BetterCallBliss/html/images/bettercallbliss_MTL_icon_playlist_add_check_circle.png';
+    'plugins/BetterCallBliss/html/images/bettercallbliss_svg.png';
 
 sub init {
     Slim::Web::Pages->addPageFunction($page, \&handler);
