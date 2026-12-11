@@ -82,6 +82,19 @@ require 'BetterCallBliss/GuidanceProviderDiscovery.pm';
 
 {
     my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
+    $descriptor->{native_spi}{spi_version} = 3;
+    $descriptor->{native_spi}{protocol} = 'bliss-guidance-jsonl-v3';
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '', 'v3 provider descriptor is accepted');
+    my $config = {id=>'library-signals-guidance', program=>'/trusted/provider', options=>{}, artifacts=>[], resources=>[], spi_version=>3};
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_native_config($descriptor, $config), '', 'v3 configuration matches its descriptor');
+    $config->{selected_channels} = [];
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_native_config($descriptor, $config), qr/channel/, 'provider cannot impose host channel selections');
+    $descriptor->{native_spi}{protocol} = 'bliss-guidance-jsonl-v2';
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/protocol/, 'mismatched v3 protocol is rejected');
+}
+
+{
+    my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
     $descriptor->{controls} = [{key => 'identity', type => 'enum', values => ['shared'],
         factory_default => 'shared', host_overridable => 1,
         unavailable_value_fallbacks => {follow => 'missing'},

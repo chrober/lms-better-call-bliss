@@ -298,9 +298,10 @@ sub _validate_descriptor {
     return 'native provider ID is invalid'
         unless ($native->{provider_id} || '') =~ /^[a-z][a-z0-9-]{1,63}$/;
     return 'native SPI version is unsupported'
-        unless ($native->{spi_version} || 0) == NATIVE_SPI_VERSION;
+        unless ($native->{spi_version} || 0) == NATIVE_SPI_VERSION || ($native->{spi_version} || 0) == 3;
     return 'native protocol is unsupported'
-        unless ($native->{protocol} || '') eq NATIVE_PROTOCOL;
+        unless ($native->{protocol} || '') eq (($native->{spi_version} || 0) == 3
+            ? 'bliss-guidance-jsonl-v3' : NATIVE_PROTOCOL);
     return 'native channel mapping is missing'
         unless ref($native->{channels}) eq 'HASH' && keys %{$native->{channels}};
     my %native_channels = map { $native->{channels}->{$_} => 1 }
@@ -346,6 +347,10 @@ sub _validate_native_config {
         unless ref($config->{artifacts}) eq 'ARRAY';
     return 'configuration resources is not an array'
         unless ref($config->{resources}) eq 'ARRAY';
+    if (($descriptor->{native_spi}->{spi_version} || 0) == 3) {
+        return 'configuration SPI version does not match descriptor' unless ($config->{spi_version} || 0) == 3;
+        return 'provider must not supply host channel selections' if exists $config->{selected_channels};
+    }
     return '';
 }
 
