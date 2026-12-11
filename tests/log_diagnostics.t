@@ -323,6 +323,8 @@ is($unknown_counts[5], 1, 'a third-party contribution does not count as unguided
 my @unknown_lines = @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($unknown_provider)};
 ok((grep { $_ eq 'Optional guidance: 1 additions received no enabled guidance adjustment.' } @unknown_lines),
     'information log reports the true unguided count for an unfamiliar provider');
+ok((grep { $_ eq 'Guidance provider third-party: 1 addition adjusted.' } @unknown_lines),
+    'information log identifies an unfamiliar contributing provider');
 my @zero_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_counts({
     additions => [{guidance_contributions => [{provider_id=>'third-party', channel=>'rating', contribution=>0}]}],
 });

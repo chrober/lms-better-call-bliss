@@ -116,10 +116,12 @@ sub _guidance_counts {
     my $job = shift;
     my ($track, $artist, $playcount, $last_played, $library_age, $neutral) = (0, 0, 0, 0, 0, 0);
     my ($lb_track, $lb_artist) = (0, 0);
+    my %other_providers;
     for my $addition (@{ref($job->{additions}) eq 'ARRAY' ? $job->{additions} : []}) {
         my ($has_track, $has_artist, $has_playcount, $has_last_played, $has_library_age) = (0, 0, 0, 0, 0);
         my ($has_lb_track, $has_lb_artist) = (0, 0);
         my $has_any = 0;
+        my %other_for_addition;
         for my $contribution (@{ref($addition->{guidance_contributions}) eq 'ARRAY'
             ? $addition->{guidance_contributions} : []}) {
             next unless ref($contribution) eq 'HASH';
@@ -129,6 +131,16 @@ sub _guidance_counts {
                 && !(defined($contribution->{contribution})
                     && looks_like_number($contribution->{contribution})
                     && $contribution->{contribution} == 0);
+            if (length($provider) && length($channel)
+                && !(defined($contribution->{contribution})
+                    && looks_like_number($contribution->{contribution})
+                    && $contribution->{contribution} == 0)
+                && !(($provider eq 'lastfm-guidance' && $channel =~ /^lastfm_(?:track|artist)$/)
+                    || ($provider eq 'listenbrainz-guidance' && $channel =~ /^listenbrainz_(?:track|artist)$/)
+                    || ($provider eq 'library-signals-guidance'
+                        && $channel =~ /^(?:(?:album|artist)_)?(?:playcount|last_played)$|^library_age$/))) {
+                $other_for_addition{$provider} = 1;
+            }
             $has_track = 1 if $provider eq 'lastfm-guidance' && $channel eq 'lastfm_track';
             $has_artist = 1 if $provider eq 'lastfm-guidance' && $channel eq 'lastfm_artist';
             $has_lb_track = 1 if $provider eq 'listenbrainz-guidance' && $channel eq 'listenbrainz_track';
@@ -145,8 +157,9 @@ sub _guidance_counts {
         $lb_track++ if $has_lb_track;
         $lb_artist++ if $has_lb_artist;
         $neutral++ unless $has_any || $has_track || $has_artist || $has_playcount || $has_last_played || $has_library_age || $has_lb_track || $has_lb_artist;
+        $other_providers{$_}++ for keys %other_for_addition;
     }
-    return ($track, $artist, $playcount, $last_played, $library_age, $neutral, $lb_track, $lb_artist);
+    return ($track, $artist, $playcount, $last_played, $library_age, $neutral, $lb_track, $lb_artist, \%other_providers);
 }
 
 sub _guidance_label {
@@ -458,7 +471,7 @@ sub result_info_lines {
             || ($job->{options} || {})->{playcount_influence}
             || ($job->{options} || {})->{last_played_influence}
             || ($job->{options} || {})->{library_age_influence};
-    my ($track, $artist, $playcount, $last_played, $library_age, $neutral, $lb_track, $lb_artist) = _guidance_counts($job);
+    my ($track, $artist, $playcount, $last_played, $library_age, $neutral, $lb_track, $lb_artist, $other_providers) = _guidance_counts($job);
     if ($job->{added_track_count}) {
         push @lines, ($job->{options} || {})->{lastfm_enabled}
             ? sprintf(
@@ -469,6 +482,9 @@ sub result_info_lines {
                 $neutral);
         push @lines, sprintf('ListenBrainz guidance: %d similar-track, %d similar-artist additions.',
             $lb_track, $lb_artist) if $lb_track || $lb_artist;
+        push @lines, sprintf('Guidance provider %s: %d addition%s adjusted.',
+            $_, $other_providers->{$_}, $other_providers->{$_} == 1 ? '' : 's')
+            for sort keys %$other_providers;
     }
     push @lines, _destination_quality_lines($job);
     my $addition_index = 0;
