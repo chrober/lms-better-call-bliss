@@ -312,6 +312,21 @@ ok((grep { $_ eq 'Optional guidance: 0 additions received no enabled guidance ad
     'Library Signals contributions are not reported as unguided when Last.fm is disabled');
 my @lb_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_counts($listenbrainz_only);
 is($lb_counts[5], 0, 'ListenBrainz-guided tracks are not counted as neutral');
+my $unknown_provider = {
+    added_track_count => 2, options => {}, additions => [
+        {track_id => 'guided', guidance_contributions => [{provider_id=>'third-party', channel=>'rating', contribution=>0.25}]},
+        {track_id => 'unguided', guidance_contributions => []},
+    ],
+};
+my @unknown_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_counts($unknown_provider);
+is($unknown_counts[5], 1, 'a third-party contribution does not count as unguided');
+my @unknown_lines = @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($unknown_provider)};
+ok((grep { $_ eq 'Optional guidance: 1 additions received no enabled guidance adjustment.' } @unknown_lines),
+    'information log reports the true unguided count for an unfamiliar provider');
+my @zero_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_counts({
+    additions => [{guidance_contributions => [{provider_id=>'third-party', channel=>'rating', contribution=>0}]}],
+});
+is($zero_counts[5], 1, 'a zero adjustment from an unfamiliar provider remains unguided');
 my $lb_result = join "\n", @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($listenbrainz_only)};
 like($lb_result, qr/ListenBrainz.*1.*similar-artist/, 'logs identify ListenBrainz guidance');
 unlike($lb_result, qr/1 additions received no enabled guidance/, 'logs do not claim ListenBrainz-guided tracks are unguided');

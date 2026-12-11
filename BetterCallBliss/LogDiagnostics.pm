@@ -1,6 +1,7 @@
 package Plugins::BetterCallBliss::LogDiagnostics;
 
 use strict;
+use Scalar::Util qw(looks_like_number);
 use Plugins::BetterCallBliss::GuidanceReporting;
 use Plugins::BetterCallBliss::RouteMode;
 
@@ -118,11 +119,16 @@ sub _guidance_counts {
     for my $addition (@{ref($job->{additions}) eq 'ARRAY' ? $job->{additions} : []}) {
         my ($has_track, $has_artist, $has_playcount, $has_last_played, $has_library_age) = (0, 0, 0, 0, 0);
         my ($has_lb_track, $has_lb_artist) = (0, 0);
+        my $has_any = 0;
         for my $contribution (@{ref($addition->{guidance_contributions}) eq 'ARRAY'
             ? $addition->{guidance_contributions} : []}) {
             next unless ref($contribution) eq 'HASH';
             my $provider = $contribution->{provider_id} || '';
             my $channel = $contribution->{channel} || '';
+            $has_any = 1 if length($provider) && length($channel)
+                && !(defined($contribution->{contribution})
+                    && looks_like_number($contribution->{contribution})
+                    && $contribution->{contribution} == 0);
             $has_track = 1 if $provider eq 'lastfm-guidance' && $channel eq 'lastfm_track';
             $has_artist = 1 if $provider eq 'lastfm-guidance' && $channel eq 'lastfm_artist';
             $has_lb_track = 1 if $provider eq 'listenbrainz-guidance' && $channel eq 'listenbrainz_track';
@@ -138,7 +144,7 @@ sub _guidance_counts {
         $library_age++ if $has_library_age;
         $lb_track++ if $has_lb_track;
         $lb_artist++ if $has_lb_artist;
-        $neutral++ unless $has_track || $has_artist || $has_playcount || $has_last_played || $has_library_age || $has_lb_track || $has_lb_artist;
+        $neutral++ unless $has_any || $has_track || $has_artist || $has_playcount || $has_last_played || $has_library_age || $has_lb_track || $has_lb_artist;
     }
     return ($track, $artist, $playcount, $last_played, $library_age, $neutral, $lb_track, $lb_artist);
 }
