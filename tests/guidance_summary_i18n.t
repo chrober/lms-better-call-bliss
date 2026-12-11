@@ -23,4 +23,10 @@ for my $case (
             "$language $kind summary keeps all guidance counts in order");
     }
 }
+my ($provider_en, $provider_de) = $contents =~ /^PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PROVIDER\n\tEN\t([^\n]+)\n\tDE\t([^\n]+)/m;
+ok(defined($provider_en) && defined($provider_de), 'unknown-provider summary has both translations');
+is(sprintf($provider_en, 'example-provider', 2, 5), 'example-provider: 2/5 additions.',
+    'English unknown-provider summary preserves the provider and counts');
+is(sprintf($provider_de, 'example-provider', 2, 5), 'example-provider: 2/5 zusätzliche Titel.',
+    'German unknown-provider summary preserves the provider and counts');
 done_testing;
