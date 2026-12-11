@@ -460,7 +460,7 @@ sub result_info_lines {
                 $track, $artist, $playcount, $last_played, $library_age, $neutral,
             )
             : sprintf('Optional guidance: %d additions received no enabled guidance adjustment.',
-                $lb_track || $lb_artist ? $neutral : 0 + ($job->{added_track_count} || 0));
+                $neutral);
         push @lines, sprintf('ListenBrainz guidance: %d similar-track, %d similar-artist additions.',
             $lb_track, $lb_artist) if $lb_track || $lb_artist;
     }

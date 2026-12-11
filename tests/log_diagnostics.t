@@ -301,6 +301,15 @@ my $listenbrainz_only = {
         }],
     }],
 };
+my $library_only = {
+    added_track_count => 2, options => {}, additions => [
+        {track_id => 'a', guidance_contributions => [{provider_id=>'library-signals-guidance', channel=>'playcount', contribution=>0.2}]},
+        {track_id => 'b', guidance_contributions => [{provider_id=>'library-signals-guidance', channel=>'last_played', contribution=>-0.1}]},
+    ],
+};
+my @library_lines = @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($library_only)};
+ok((grep { $_ eq 'Optional guidance: 0 additions received no enabled guidance adjustment.' } @library_lines),
+    'Library Signals contributions are not reported as unguided when Last.fm is disabled');
 my @lb_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_counts($listenbrainz_only);
 is($lb_counts[5], 0, 'ListenBrainz-guided tracks are not counted as neutral');
 my $lb_result = join "\n", @{Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($listenbrainz_only)};
