@@ -1197,6 +1197,10 @@ PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_OTHER
 	EN	Other guidance: %s/%s additions.
 	DE	Andere Gewichtung: %s/%s zusätzliche Titel.
 
+PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PROVIDER
+	EN	%s: %s/%s additions.
+	DE	%s: %s/%s zusätzliche Titel.
+
 PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_NONE
 	EN	No optional adjustment: %s/%s additions.
 	DE	Keine optionale Gewichtung: %s/%s zusätzliche Titel.

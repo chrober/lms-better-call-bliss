@@ -23,6 +23,7 @@ BEGIN {
         my ($token, @args) = @_;
         my %values = (
             PLUGIN_BETTERCALLBLISS_AUTO_IMPROVE => { EN => 'Improve playlist automatically', DE => 'Wiedergabeliste automatisch verbessern' },
+            PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PROVIDER => { EN => '%s: %s/%s additions.', DE => '%s: %s/%s zusätzliche Titel.' },
             PLUGIN_BETTERCALLBLISS_JOB_COMPLETED_ADDED => { EN => 'Completed - added %s', DE => 'Abgeschlossen – %s hinzugefügt' },
             PLUGIN_BETTERCALLBLISS_RESULT_REASON_SPACING => { EN => 'Repeat-window spacing', DE => 'Abstand für Wiederholungsregeln' },
             PLUGIN_BETTERCALLBLISS_RESULT_REASON_SMOOTHING => { EN => 'Transition smoothing', DE => 'Übergangsverbesserung' },
@@ -125,14 +126,22 @@ is_deeply(Plugins::BetterCallBliss::Web::_guidance_summary_lines($enabled_zero_s
 }), [ 'Last.fm: 0/1 (similar tracks: 0; similar artists: 0).', 'ListenBrainz: 0/1 (similar tracks: 0; similar artists: 0).', 'Play-count guidance: 0/1.', 'No optional adjustment: 1/1 additions.' ],
     'enabled sources with no contribution remain visible, including aggregate library signals');
 my $other_stats = Plugins::BetterCallBliss::Web::_guidance_stats([
-    { guidance_contributions => [ {provider_id => 'future-guidance', channel => 'future', contribution => 0.1} ] },
+    { guidance_contributions => [ {provider_id => 'future-guidance', channel => 'future', contribution => 0.1},
+        {provider_id => 'future-guidance', channel => 'second', contribution => -0.2} ] },
     { guidance_contributions => [ {provider_id => 'future-guidance', channel => 'future', contribution => 0} ] },
 ]);
 is($other_stats->{other}, 1, 'unknown nonzero guidance is counted as other guidance');
 is($other_stats->{none}, 1, 'zero adjustment is not counted as applied guidance');
+is($other_stats->{other_providers}->{'future-guidance'}, 1, 'multiple channels count once per provider and addition');
 is_deeply(Plugins::BetterCallBliss::Web::_guidance_summary_lines($other_stats, {}),
-    ['Other guidance: 1/2 additions.', 'No optional adjustment: 1/2 additions.'],
-    'other guidance is reported without inventing disabled provider activity');
+    ['Other guidance: 1/2 additions.', 'future-guidance: 1/2 additions.', 'No optional adjustment: 1/2 additions.'],
+    'unfamiliar contributing provider is identified without inventing disabled activity');
+{
+    local $Slim::Utils::Strings::language = 'DE';
+    my $lines = Plugins::BetterCallBliss::Web::_guidance_summary_lines($other_stats, {});
+    ok((grep { $_ eq 'future-guidance: 1/2 zusätzliche Titel.' } @$lines),
+        'unfamiliar provider count uses localized host wording');
+}
 no warnings 'redefine';
 *Plugins::BetterCallBliss::Web::_playlists = sub { [] };
 *Plugins::BetterCallBliss::Web::_players = sub { [] };

@@ -434,6 +434,7 @@ sub _guidance_stats {
         artist_last_played => 0,
         library_age => 0,
         other => 0,
+        other_providers => {},
         none => 0,
     );
     for my $addition (@{$additions || []}) {
@@ -443,6 +444,7 @@ sub _guidance_stats {
         my ($listenbrainz_any, $listenbrainz_artist, $listenbrainz_track) = (0, 0, 0);
         my ($any, $other) = (0, 0);
         my %aggregate;
+        my %other_providers;
         for my $contribution (@{$addition->{guidance_contributions} || []}) {
             next unless ref($contribution) eq 'HASH';
             my $provider = lc($contribution->{provider_id} || '');
@@ -477,9 +479,12 @@ sub _guidance_stats {
                 $playcount = 1 if $channel =~ /_playcount$/;
                 $last_played = 1 if $channel =~ /_last_played$/;
             }
-            $other = 1 unless ($provider eq 'lastfm-guidance' && $channel =~ /^lastfm_(?:track|artist)$/)
+            unless (($provider eq 'lastfm-guidance' && $channel =~ /^lastfm_(?:track|artist)$/)
                 || ($provider eq 'listenbrainz-guidance' && $channel =~ /^listenbrainz_(?:track|artist)$/)
-                || ($provider eq 'library-signals-guidance' && $channel =~ /^(?:(?:album|artist)_)?(?:playcount|last_played)$|^library_age$/);
+                || ($provider eq 'library-signals-guidance' && $channel =~ /^(?:(?:album|artist)_)?(?:playcount|last_played)$|^library_age$/)) {
+                $other = 1;
+                $other_providers{$provider} = 1;
+            }
         }
         $stats{lastfm_any}++ if $lastfm_any;
         $stats{lastfm_artist}++ if $lastfm_artist;
@@ -492,6 +497,7 @@ sub _guidance_stats {
         $stats{library_age}++ if $library_age;
         $stats{$_}++ for keys %aggregate;
         $stats{other}++ if $other;
+        $stats{other_providers}->{$_}++ for keys %other_providers;
         $stats{none}++ unless $any;
     }
     return \%stats;
@@ -528,6 +534,12 @@ sub _guidance_summary_lines {
     }
     push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_OTHER', @$stats{qw(other total)})
         if $stats->{other};
+    if (ref($stats->{other_providers}) eq 'HASH') {
+        for my $provider (sort keys %{$stats->{other_providers}}) {
+            push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_PROVIDER',
+                $provider, $stats->{other_providers}->{$provider}, $stats->{total});
+        }
+    }
     push @lines, string('PLUGIN_BETTERCALLBLISS_GUIDANCE_LINE_NONE', @$stats{qw(none total)});
     return \@lines;
 }
