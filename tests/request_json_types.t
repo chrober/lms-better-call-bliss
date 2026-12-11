@@ -358,6 +358,9 @@ Plugins::BetterCallBliss::RequestBuilder::normalize_request_types($duration_buil
 my $duration_json = JSON::XS->new->encode($duration_built->{request});
 like($duration_json, qr/"source_ms"\s*:\s*120000\b/,
     'duration bounds remain JSON integers after normalization');
+my $v3_types = {guidance_addons => [{spi_version => '3'}]};
+Plugins::BetterCallBliss::RequestBuilder::normalize_request_types($v3_types);
+like(JSON::XS->new->encode($v3_types), qr/"spi_version"\s*:\s*3(?:[,}])/, 'native SPI version is serialized as a JSON integer');
 my $within_built = Plugins::BetterCallBliss::RequestBuilder::build_reorder_request(
     7, 'preview-duration-within', '/tmp/semantic-evidence.json', {
         addition_purpose => 'extend_playlist', addition_amount_mode => 'target_duration',

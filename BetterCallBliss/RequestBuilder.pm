@@ -151,6 +151,9 @@ sub normalize_request_types {
                 && ($entry->{target_percent} < 0
                     || $entry->{target_percent} > 100);
     }
+    for my $addon (@{$request->{guidance_addons} || []}) {
+        _normalize_integers($addon, 'spi_version') if ref($addon) eq 'HASH';
+    }
     _normalize_integers(
         $request->{route}->{search},
         qw(
