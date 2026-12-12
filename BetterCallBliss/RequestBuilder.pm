@@ -418,6 +418,16 @@ sub configure_guidance_addons {
             };
             next;
         }
+        if (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+                && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
+                @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
+            push @{$artifacts->{guidance_provider_diagnostics}}, {
+                provider_id => $provider_id,
+                state => 'neutral_failure',
+                message => 'immutable resource lease lifecycle is not yet supported',
+            };
+            next;
+        }
         push @policy, @provider_policy;
         push @addons, $config;
     }

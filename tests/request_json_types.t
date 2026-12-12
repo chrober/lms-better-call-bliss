@@ -384,6 +384,22 @@ ok(!eval { Plugins::BetterCallBliss::RequestBuilder::build_reorder_request(
 }
 $built->{capability}->{bounded_signal_families_v1} = 1;
 {
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub { return {
+        id=>'third-party-native', spi_version=>3, program=>'/trusted/provider', options=>{}, artifacts=>[], resources=>[],
+        resources_v3=>[{kind=>'features', path=>'/trusted/features', access=>'read_only', consistency=>{kind=>'snapshot',generation=>'digest'}}],
+    } };
+    my $request = {selection=>{guidance_as_of_unix_seconds=>1790208000}};
+    my $artifacts = {candidate_identities=>{path=>'/private/candidates',sha256=>'b' x 64},
+        provider_policies=>{'third-party'=>{valid=>1,enabled=>1,effective=>{strength=>50}}}};
+    Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($request, {
+        discovered_guidance_providers=>[{provider_id=>'third-party',available=>1,descriptor=>{
+            native_spi=>{provider_id=>'third-party-native'}, controls=>[{key=>'strength',guidance_channel=>'rating'}]}}],
+    }, $artifacts);
+    is_deeply($request->{guidance_addons}, [], 'unleased snapshot is not handed to the optimizer');
+    like($artifacts->{guidance_provider_diagnostics}[0]{message}, qr/lease/, 'unavailable lease is diagnosed');
+}
+{
     open my $jobs_fh, '<', 'BetterCallBliss/Jobs.pm' or die $!;
     local $/;
     my $jobs_source = <$jobs_fh>;
