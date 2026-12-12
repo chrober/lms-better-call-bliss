@@ -1,9 +1,14 @@
 package Plugins::BetterCallBliss::GuidanceReporting;
 
 use strict;
+use File::Basename qw(dirname);
+use lib dirname(__FILE__);
+use Plugins::BlissGuidance::Presentation;
 
 sub summary {
-    my $contributions = shift;
+    my ($contributions, $presentation) = @_;
+    $presentation = {} unless ref($presentation) eq 'HASH';
+    my $providers = ref($presentation->{providers}) eq 'HASH' ? $presentation->{providers} : {};
     return 'no optional guidance adjustment'
         unless ref($contributions) eq 'ARRAY' && @$contributions;
 
@@ -23,11 +28,23 @@ sub summary {
             : $channel eq 'listenbrainz_track' ? 'ListenBrainz similar-track'
             : $channel eq 'listenbrainz_artist' ? 'ListenBrainz similar-artist'
             : ($item->{provider_id} || 'optional guidance') . " $channel";
+        my $metadata = $providers->{$item->{provider_id} || ''};
+        if (ref($metadata) eq 'HASH' && ref($metadata->{channel_labels}) eq 'HASH'
+                && exists $metadata->{channel_labels}->{$channel}) {
+            $label = Plugins::BlissGuidance::Presentation::channel_label(
+                $metadata, $channel, $presentation->{translate});
+        }
         my $contribution = 0 + ($item->{contribution} || 0);
         my $effect = $contribution > 0 ? 'boost'
             : $contribution < 0 ? 'penalty' : 'neutral adjustment';
         my $amount = sprintf('%+.4f', $contribution);
         my $rationale = $item->{rationale};
+        if (ref($item->{explanations}) eq 'ARRAY') {
+            my @explanations = grep { length $_ } map {
+                Plugins::BlissGuidance::Presentation::explanation($metadata, $_, $presentation->{translate})
+            } @{$item->{explanations}};
+            $rationale = join('; ', @explanations) if @explanations;
+        }
         push @parts, "$label $effect $amount"
             . (defined $rationale && length $rationale ? " ($rationale)" : '');
     }

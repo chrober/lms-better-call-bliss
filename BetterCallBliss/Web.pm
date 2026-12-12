@@ -586,9 +586,26 @@ sub _addition_reason_label {
     return '';
 }
 
+sub _guidance_presentation {
+    my $capability = shift || {};
+    my %providers;
+    for my $provider (@{ref($capability->{discovered_guidance_providers}) eq 'ARRAY'
+            ? $capability->{discovered_guidance_providers} : []}) {
+        next unless ref($provider) eq 'HASH' && $provider->{available};
+        my $descriptor = $provider->{descriptor};
+        next unless ref($descriptor) eq 'HASH' && ref($descriptor->{native_spi}) eq 'HASH'
+            && ref($descriptor->{presentation}) eq 'HASH';
+        my $id = $descriptor->{native_spi}->{provider_id};
+        next unless defined($id) && !ref($id) && length($id);
+        $providers{$id} = $descriptor->{presentation};
+    }
+    return {providers => \%providers, translate => sub { string($_[0]) }};
+}
+
 sub _result_view {
-    my $job = shift;
+    my ($job, $capability) = @_;
     return unless $job;
+    my $presentation = _guidance_presentation($capability);
     my $view = {
         id => $job->{id},
         state => $job->{state},
@@ -896,7 +913,7 @@ sub _result_view {
                         semantic_tier => $addition->{semantic_tier} || 'bliss_only',
                         semantic_pool => $addition->{semantic_pool} || 'bliss_only',
                         guidance_summary => Plugins::BetterCallBliss::GuidanceReporting::summary(
-                            $addition->{guidance_contributions},
+                            $addition->{guidance_contributions}, $presentation,
                         ),
                     };
                     next;
@@ -915,7 +932,7 @@ sub _result_view {
                     semantic_pool => $addition->{semantic_pool} || 'bliss_only',
                     semantic_tier => $addition->{semantic_tier} || 'bliss_only',
                     guidance_summary => Plugins::BetterCallBliss::GuidanceReporting::summary(
-                        $addition->{guidance_contributions},
+                        $addition->{guidance_contributions}, $presentation,
                     ),
                 };
             }
@@ -1227,7 +1244,7 @@ sub handler {
         audit_last_completed_text => $inventory_status->{audit_last_completed_at}
             ? strftime('%Y-%m-%d %H:%M:%S', localtime($inventory_status->{audit_last_completed_at})) : '',
     };
-    $params->{bettercallbliss_job} = _result_view($job) if $job;
+    $params->{bettercallbliss_job} = _result_view($job, $capability) if $job;
     $params->{bettercallbliss_error} = $error if $error;
     my $content = Slim::Web::HTTP::filltemplatefile($page, $params);
     Plugins::BetterCallBliss::Jobs::finish_web_response();
