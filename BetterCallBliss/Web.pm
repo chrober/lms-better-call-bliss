@@ -565,6 +565,9 @@ sub _guidance_summary {
                 (0 + ($diagnostic->{returned_signals} || 0)) == 1 ? '' : 's',
                 0 + ($diagnostic->{accepted_signals} || 0),
             );
+        } elsif (($diagnostic->{state} || '') eq 'policy_conflict') {
+            push @parts, sprintf('%s: %s', $provider,
+                $diagnostic->{message} || 'conflicting guidance policy was not applied');
         } else {
             push @parts, sprintf(
                 '%s unavailable: %s',

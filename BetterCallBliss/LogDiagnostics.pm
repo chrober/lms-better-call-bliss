@@ -520,6 +520,9 @@ sub _guidance_addon_lines {
                 0 + ($diagnostic->{returned_signals} || 0),
                 0 + ($diagnostic->{accepted_signals} || 0),
             );
+        } elsif (($diagnostic->{state} || '') eq 'policy_conflict') {
+            push @lines, sprintf('Guidance provider %s: %s.', $provider,
+                $diagnostic->{message} || 'conflicting guidance policy was not applied');
         } else {
             push @lines, sprintf(
                 'Guidance provider %s unavailable: %s.',

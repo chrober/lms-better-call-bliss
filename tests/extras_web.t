@@ -96,6 +96,12 @@ my $presentation = Plugins::BetterCallBliss::Web::_guidance_presentation({
 is($presentation->{providers}{'third-party-rating'}{channel_labels}{rating}, 'RATING_LABEL',
     'preview presentation is indexed by the native provider identity');
 is($presentation->{translate}->('UNKNOWN_TOKEN'), 'UNKNOWN_TOKEN', 'presentation uses host localization');
+my $conflict_summary = Plugins::BetterCallBliss::Web::_guidance_summary({
+    guidance_addon_diagnostics=>[{provider_id=>'example', state=>'policy_conflict', message=>'Target share not applied'}],
+});
+like($conflict_summary->{text}, qr/example: Target share not applied/,
+    'policy conflict explains the affected channel without claiming the whole provider is unavailable');
+unlike($conflict_summary->{text}, qr/unavailable/, 'independent provider channels are not described as unavailable');
 my $aggregate_stats = Plugins::BetterCallBliss::Web::_guidance_stats([
     { guidance_contributions => [ {provider_id => 'library-signals-guidance', channel => 'album_playcount'} ] },
     { guidance_contributions => [ {provider_id => 'library-signals-guidance', channel => 'artist_last_played'} ] },
