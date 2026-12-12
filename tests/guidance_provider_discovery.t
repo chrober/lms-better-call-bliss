@@ -82,6 +82,21 @@ require 'BetterCallBliss/GuidanceProviderDiscovery.pm';
 
 {
     my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
+    $descriptor->{presentation} = {channel_labels=>{playcount=>'THIRD_PARTY_PLAYCOUNT'},
+        explanations=>{'count.observed'=>'THIRD_PARTY_OBSERVED'}};
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '',
+        'provider-owned presentation for a declared channel is accepted');
+    $descriptor->{presentation}{channel_labels}{undeclared} = 'THIRD_PARTY_UNKNOWN';
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/presentation channel/,
+        'presentation cannot claim an undeclared channel');
+    delete $descriptor->{presentation}{channel_labels}{undeclared};
+    $descriptor->{presentation}{explanations}{'count.observed'} = '<script>';
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/token/,
+        'presentation cannot inject markup as a translation token');
+}
+
+{
+    my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
     $descriptor->{native_spi}{spi_version} = 3;
     $descriptor->{native_spi}{protocol} = 'bliss-guidance-jsonl-v3';
     is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '', 'v3 provider descriptor is accepted');
