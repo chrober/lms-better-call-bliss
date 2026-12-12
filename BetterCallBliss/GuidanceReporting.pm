@@ -39,7 +39,8 @@ sub summary {
             : $contribution < 0 ? 'penalty' : 'neutral adjustment';
         my $amount = sprintf('%+.4f', $contribution);
         my $rationale = $item->{rationale};
-        if (ref($item->{explanations}) eq 'ARRAY') {
+        if (ref($item->{explanations}) eq 'ARRAY'
+                && (ref($metadata) eq 'HASH' || !defined($rationale) || !length($rationale))) {
             my @explanations = grep { length $_ } map {
                 Plugins::BlissGuidance::Presentation::explanation($metadata, $_, $presentation->{translate})
             } @{$item->{explanations}};

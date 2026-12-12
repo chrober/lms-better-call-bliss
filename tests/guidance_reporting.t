@@ -32,4 +32,10 @@ my $fallback = Plugins::BetterCallBliss::GuidanceReporting::summary([
 ]);
 is($fallback, 'removed-provider rating penalty -0.1000 (rating.observed (stars=2))',
     'removed provider still has readable generic explanation');
+my $legacy = Plugins::BetterCallBliss::GuidanceReporting::summary([
+    {provider_id=>'listenbrainz-guidance', channel=>'listenbrainz_track', contribution=>0.1,
+        rationale=>'ListenBrainz similar track', explanations=>[{message_key=>'listenbrainz.similar_track'}]},
+]);
+is($legacy, 'ListenBrainz similar-track boost +0.1000 (ListenBrainz similar track)',
+    'existing log formatting is unchanged when no presentation metadata is supplied');
 done_testing();
