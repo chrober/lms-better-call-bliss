@@ -9,7 +9,9 @@ BEGIN {
     sub DEBUGLOG () { 0 }
 
     package TestLog;
+    our @WARNINGS;
     sub info { }
+    sub warn { push @WARNINGS, $_[1] }
     sub is_debug { 0 }
 
     package Slim::Utils::Log;
@@ -398,6 +400,7 @@ $built->{capability}->{bounded_signal_families_v1} = 1;
     }, $artifacts);
     is_deeply($request->{guidance_addons}, [], 'unleased snapshot is not handed to the optimizer');
     like($artifacts->{guidance_provider_diagnostics}[0]{message}, qr/lease/, 'unavailable lease is diagnosed');
+    ok(scalar(grep { /third-party.*lease/ } @TestLog::WARNINGS), 'unavailable lease is visible in the server log');
 }
 {
     open my $jobs_fh, '<', 'BetterCallBliss/Jobs.pm' or die $!;

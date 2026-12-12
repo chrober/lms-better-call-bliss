@@ -426,6 +426,7 @@ sub configure_guidance_addons {
                 state => 'neutral_failure',
                 message => 'immutable resource lease lifecycle is not yet supported',
             };
+            $log->warn("Guidance provider $provider_id unavailable: immutable resource lease lifecycle is not yet supported");
             next;
         }
         push @policy, @provider_policy;
