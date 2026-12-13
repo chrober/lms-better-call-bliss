@@ -47,4 +47,20 @@ delete $job->{_guidance_unconfirmed_readers};
 Plugins::BetterCallBliss::Jobs::_cleanup_scan_snapshot($job);
 is($snapshot->{cleaned}, 1, 'confirmed reader exit allows snapshot cleanup');
 ok(!$job->{_scan_snapshot_process}, 'cleaned snapshot is detached');
+{
+    package LeaseCoordinatorFixture;
+    sub settle { $_[0]->{calls}++; return $_[0]->{confirmed} }
+}
+my $coordinator = bless {confirmed=>0}, 'LeaseCoordinatorFixture';
+my $reader_job = {_guidance_unconfirmed_readers=>1, _guidance_lease_coordinator=>$coordinator,
+    request_path=>'/private/request', artifact=>{}};
+my $settle = sub { return 0 unless defined &Plugins::BetterCallBliss::Jobs::_settle_guidance_leases;
+    return Plugins::BetterCallBliss::Jobs::_settle_guidance_leases(@_) };
+ok(!$settle->($reader_job, 1), 'failed optimizer process cannot release a lease');
+is($coordinator->{calls} || 0, 0, 'failure does not invoke settlement');
+ok(!$settle->($reader_job, 0), 'unconfirmed reader keeps job artifacts pinned');
+ok($reader_job->{_guidance_unconfirmed_readers}, 'unconfirmed flag is retained');
+$coordinator->{confirmed} = 1;
+ok($settle->($reader_job, 0), 'successful optimizer with verified reader proof can settle');
+ok(!$reader_job->{_guidance_unconfirmed_readers}, 'confirmed settlement clears cleanup protection');
 done_testing();

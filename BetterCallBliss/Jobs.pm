@@ -279,6 +279,19 @@ sub _cleanup_scan_snapshot {
     }
 }
 
+sub _settle_guidance_leases {
+    my ($job, $exit) = @_;
+    return 0 unless $job && $job->{_guidance_unconfirmed_readers}
+        && defined($exit) && !ref($exit) && "$exit" eq '0'
+        && blessed($job->{_guidance_lease_coordinator})
+        && $job->{_guidance_lease_coordinator}->can('settle')
+        && ref($job->{artifact}) eq 'HASH';
+    my $ok = eval { $job->{_guidance_lease_coordinator}->settle($job->{request_path}, $job->{artifact}) };
+    return 0 unless $ok;
+    delete @{$job}{qw(_guidance_unconfirmed_readers _guidance_lease_coordinator)};
+    return 1;
+}
+
 sub _json {
     return JSON::XS->new->utf8->canonical->pretty;
 }
@@ -1936,6 +1949,7 @@ sub _poll {
         eval { $job->{artifact} = _json()->decode($payload) };
         $decode_error = $@;
     }
+    _settle_guidance_leases($job, $exit);
     if ($job->{artifact}) {
         Plugins::BetterCallBliss::GuidanceProviderDiscovery::dispatch_native_diagnostics(
             $job->{capability}->{discovered_guidance_providers},
