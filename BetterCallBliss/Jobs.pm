@@ -693,31 +693,40 @@ sub _background_parallel_workers {
     return $background_parallel_workers;
 }
 
-sub _launch_optimizer {
-    my ($job, $built, $semantic_bundle) = @_;
+sub _prepare_guidance_request {
+    my ($job, $built, $semantic_bundle, $registry) = @_;
     _write_json($job->{semantic_path}, $semantic_bundle);
-    Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons(
-        $built->{request}, $built->{capability}, {
-            semantic_evidence => _artifact_descriptor($job->{semantic_path}),
-            candidate_identities => $built->{request}->{artifacts}
-                ->{candidate_identities},
-            track_identities => $built->{request}->{artifacts}
-                ->{track_identities},
-            provider_policies => $built->{options}->{guidance_provider_policies},
-            provider_artifacts => {
-                lastfm => {
-                    lastfm_relations_artifact => {
-                        kind => 'resolved-lastfm-evidence-v1',
-                        %{_artifact_descriptor($job->{semantic_path})},
-                    },
+    my $artifacts = {
+        semantic_evidence => _artifact_descriptor($job->{semantic_path}),
+        candidate_identities => $built->{request}->{artifacts}->{candidate_identities},
+        track_identities => $built->{request}->{artifacts}->{track_identities},
+        provider_policies => $built->{options}->{guidance_provider_policies},
+        provider_artifacts => {
+            lastfm => {
+                lastfm_relations_artifact => {
+                    kind => 'resolved-lastfm-evidence-v1',
+                    %{_artifact_descriptor($job->{semantic_path})},
                 },
             },
         },
+        ($registry ? (guidance_lease_registry => $registry) : ()),
+    };
+    Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons(
+        $built->{request}, $built->{capability}, $artifacts,
     );
     Plugins::BetterCallBliss::RequestBuilder::normalize_request_types(
         $built->{request},
     );
     _write_json($job->{request_path}, $built->{request});
+    die 'Could not bind guidance resource leases to the optimizer request'
+        unless _bind_guidance_leases($job, $registry, $artifacts->{guidance_lease_records});
+    return 1;
+}
+
+sub _launch_optimizer {
+    my ($job, $built, $semantic_bundle) = @_;
+    my $registry = _guidance_lease_registry($optimizer_supports_v3_reader_lifecycle);
+    _prepare_guidance_request($job, $built, $semantic_bundle, $registry);
 
     open my $result_fh, '>', $job->{result_path}
         or die "Could not open optimizer result: $!";

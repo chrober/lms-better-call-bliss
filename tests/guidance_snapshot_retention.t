@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw(tempfile);
+use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
 
 BEGIN {
@@ -107,4 +108,47 @@ my $registry_factory = sub { return undef unless defined &Plugins::BetterCallBli
 ok(!$registry_factory->(0), 'old optimizer cannot activate the snapshot lease path');
 my $available_registry = $registry_factory->(1);
 ok($available_registry && $available_registry->can('settle_from_optimizer'), 'capable optimizer may use the compatible registry');
+my ($semantic_fh, $semantic_path) = tempfile(UNLINK=>1);
+close $semantic_fh;
+my ($prepared_fh, $prepared_path) = tempfile(UNLINK=>1);
+close $prepared_fh;
+my $prepared_job = {id=>'preview-test', state=>'running', request_path=>$prepared_path, semantic_path=>$semantic_path};
+my $prepared_built = {request=>{job_id=>'preview-test',artifacts=>{candidate_identities=>{path=>'/private/id',sha256=>'b' x 64}}},
+    options=>{},capability=>{}};
+my $prepared_registry = Plugins::BlissGuidance::ResourceLease->new;
+my $saved_flag;
+my $released = 0;
+{
+    no warnings 'redefine';
+    no warnings 'once';
+    local *Plugins::BetterCallBliss::Jobs::_write_json = sub {
+        my ($path,$value)=@_; open my $out, '>:raw', $path or die $!;
+        print {$out} JSON::PP->new->utf8->canonical->encode($value); close $out or die $!;
+    };
+    local *Plugins::BetterCallBliss::Jobs::_artifact_descriptor = sub { return {path=>$_[0],sha256=>'a' x 64} };
+    local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { $saved_flag=$_[0]{_guidance_unconfirmed_readers}; return 1 };
+    local *Plugins::BetterCallBliss::RequestBuilder::normalize_request_types = sub { };
+    local *Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons = sub {
+        my ($request,$capability,$inputs)=@_;
+        my $lease_registry=$inputs->{guidance_lease_registry};
+        $lease_registry->hold('lease-real',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$released++}},[$resource],[]) or die 'lease';
+        $inputs->{guidance_lease_records}=[{lease_id=>'lease-real',provider_id=>'native'}];
+        $request->{guidance_addons}=[{id=>'native',resources_v3=>[$resource],artifacts=>[]}];
+    };
+    my $prepare = sub { return 0 unless defined &Plugins::BetterCallBliss::Jobs::_prepare_guidance_request;
+        return Plugins::BetterCallBliss::Jobs::_prepare_guidance_request(@_) };
+    ok($prepare->($prepared_job,$prepared_built,{},$prepared_registry), 'job preparation binds the provider lease to the serialized request');
+}
+ok($saved_flag, 'job preparation persists protection before native launch');
+ok($prepared_job->{_guidance_lease_coordinator}, 'job preparation retains its bound coordinator');
+open my $prepared_input, '<:raw', $prepared_path or die $!;
+local $/;
+my $prepared_bytes = <$prepared_input>;
+close $prepared_input;
+$prepared_job->{artifact} = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',
+    job_id=>'preview-test',request_sha256=>sha256_hex($prepared_bytes),
+    guidance_reader_lifecycle=>[{provider_id=>'native',state=>'reaped'}]};
+ok(Plugins::BetterCallBliss::Jobs::_settle_guidance_leases($prepared_job,0), 'matching optimizer result settles the bound job lease');
+is($released,1, 'provider release runs exactly once after confirmed exit');
+ok(!$prepared_job->{_guidance_unconfirmed_readers}, 'confirmed result permits eventual job cleanup');
 done_testing();
