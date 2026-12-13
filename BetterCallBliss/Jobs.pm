@@ -279,6 +279,20 @@ sub _cleanup_scan_snapshot {
     }
 }
 
+sub _bind_guidance_leases {
+    my ($job, $registry, $records) = @_;
+    return 1 unless ref($records) eq 'ARRAY' && @$records;
+    return 0 unless $job && blessed($registry)
+        && eval { require Plugins::BetterCallBliss::GuidanceLeaseCoordinator; 1 };
+    my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry);
+    $job->{_guidance_unconfirmed_readers} = 1;
+    $job->{_guidance_lease_coordinator} = $coordinator;
+    # Persist the protection before allowing an optimizer to start: an
+    # interrupted server cannot infer that its descendant readers have exited.
+    return 0 unless _remember_running($job);
+    return eval { $coordinator->bind($job->{id}, $job->{request_path}, $records) } ? 1 : 0;
+}
+
 sub _settle_guidance_leases {
     my ($job, $exit) = @_;
     return 0 unless $job && $job->{_guidance_unconfirmed_readers}

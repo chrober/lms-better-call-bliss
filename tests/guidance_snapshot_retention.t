@@ -1,6 +1,8 @@
 use strict;
 use warnings;
 use Test::More;
+use File::Temp qw(tempfile);
+use JSON::PP ();
 
 BEGIN {
     package main;
@@ -34,6 +36,9 @@ BEGIN {
     )) { $INC{$module} = __FILE__ }
 }
 require './BetterCallBliss/Jobs.pm';
+require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
+require './BetterCallBliss/GuidanceLeaseCoordinator.pm';
+$INC{'Plugins/BetterCallBliss/GuidanceLeaseCoordinator.pm'} = __FILE__;
 {
     package SnapshotFixture;
     sub cleanup { $_[0]->{cleaned}++ }
@@ -63,4 +68,37 @@ ok($reader_job->{_guidance_unconfirmed_readers}, 'unconfirmed flag is retained')
 $coordinator->{confirmed} = 1;
 ok($settle->($reader_job, 0), 'successful optimizer with verified reader proof can settle');
 ok(!$reader_job->{_guidance_unconfirmed_readers}, 'confirmed settlement clears cleanup protection');
+my ($request_fh, $request_path) = tempfile(UNLINK=>1);
+binmode $request_fh, ':raw';
+my $resource = {kind=>'features',path=>'/trusted/snapshot',access=>'read_only',
+    consistency=>{kind=>'snapshot',generation=>'sha256:example'}};
+print {$request_fh} JSON::PP->new->utf8->encode({job_id=>'preview-test',
+    guidance_addons=>[{id=>'native',resources_v3=>[$resource],artifacts=>[]}]});
+close $request_fh;
+my $registry = Plugins::BlissGuidance::ResourceLease->new;
+ok($registry->hold('lease-1',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {}},[$resource],[]),
+    'fixture lease is retained');
+my $launch_job = {id=>'preview-test',state=>'running',request_path=>$request_path};
+my $records = [{lease_id=>'lease-1',provider_id=>'native'}];
+my $persisted;
+{
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { $persisted = $_[0]{_guidance_unconfirmed_readers}; return 1 };
+    my $bind = sub { return 0 unless defined &Plugins::BetterCallBliss::Jobs::_bind_guidance_leases;
+        return Plugins::BetterCallBliss::Jobs::_bind_guidance_leases(@_) };
+    ok($bind->($launch_job,$registry,$records), 'exact lease and request bind before launch');
+}
+ok($persisted, 'unconfirmed-reader protection is persisted before binding permits launch');
+ok($launch_job->{_guidance_lease_coordinator}, 'job retains its coordinator');
+my $registry2 = Plugins::BlissGuidance::ResourceLease->new;
+ok($registry2->hold('lease-2',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {}},[$resource],[]),
+    'second fixture lease is retained');
+my $failed_job = {id=>'preview-test',state=>'running',request_path=>$request_path};
+{
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { return 0 };
+    ok(!Plugins::BetterCallBliss::Jobs::_bind_guidance_leases($failed_job,$registry2,
+        [{lease_id=>'lease-2',provider_id=>'native'}]), 'persistence failure prevents native launch');
+}
+ok($failed_job->{_guidance_unconfirmed_readers}, 'failed binding remains conservatively protected in memory');
 done_testing();
