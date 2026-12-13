@@ -106,12 +106,14 @@ sub prune {
         count => defined($limit) && $limit =~ /\A\d+\z/ && $limit >= 1 ? $limit : 8,
     };
     my @jobs = $self->load;
-    my $count = scalar grep { ($_->{state} || '') ne 'running' && !$protected->{$_->{id}} } @jobs;
+    my $count = scalar grep { ($_->{state} || '') ne 'running' && !$protected->{$_->{id}}
+        && !$_->{_guidance_unconfirmed_readers} } @jobs;
     my (%sizes, $total);
     $total = 0;
     if (defined $policy->{max_bytes}) {
         for my $job (@jobs) {
-            next if ($job->{state} || '') eq 'running' || $protected->{$job->{id}};
+            next if ($job->{state} || '') eq 'running' || $protected->{$job->{id}}
+                || $job->{_guidance_unconfirmed_readers};
             my $dir = File::Spec->catdir($self->{root}, $job->{id});
             my $bytes = 0;
             File::Find::find({ no_chdir => 1, wanted => sub {
@@ -130,7 +132,8 @@ sub prune {
         my $excess_count = defined($policy->{count}) && $count > $policy->{count};
         my $excess_size = defined($policy->{max_bytes}) && $total > $policy->{max_bytes};
         next unless $expired || $excess_count || $excess_size;
-        next if ($job->{state} || '') eq 'running' || $protected->{$job->{id}};
+        next if ($job->{state} || '') eq 'running' || $protected->{$job->{id}}
+            || $job->{_guidance_unconfirmed_readers};
         my $dir = File::Spec->catdir($self->{root}, $job->{id});
         next if -l $dir || !-d $dir;
         remove_tree($dir, { safe => 1 });
