@@ -11,6 +11,8 @@ BEGIN {
     sub DEBUGLOG () { 0 }
     sub INFOLOG () { 0 }
     package JSON::XS;
+    sub true () { JSON::PP::true() }
+    sub false () { JSON::PP::false() }
     $INC{'JSON/XS.pm'} = __FILE__;
     package File::Slurp;
     sub import { no strict 'refs'; *{caller().'::read_file'} = sub {}; *{caller().'::write_file'} = sub {} }
@@ -33,10 +35,13 @@ BEGIN {
         Plugins/BetterCallBliss/LogDiagnostics.pm Plugins/BetterCallBliss/RequestBuilder.pm
         Plugins/BetterCallBliss/PlaylistWriter.pm Plugins/BetterCallBliss/QueueWriter.pm
         Plugins/BetterCallBliss/RepeatConflicts.pm Plugins/BetterCallBliss/RouteMode.pm
-        Plugins/BetterCallBliss/UserNotification.pm
+        Plugins/BetterCallBliss/UserNotification.pm Slim/Schema.pm
+        Plugins/BetterCallBliss/CandidateLibrary.pm Plugins/BetterCallBliss/ExtrasDefaults.pm
+        Plugins/BetterCallBliss/RepeatIdentity.pm
     )) { $INC{$module} = __FILE__ }
 }
 require './BetterCallBliss/Jobs.pm';
+require './BetterCallBliss/RequestBuilder.pm';
 require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
 $INC{'Plugins/BlissGuidance/ResourceLease.pm'} = __FILE__;
 require './BetterCallBliss/GuidanceLeaseCoordinator.pm';
@@ -113,8 +118,11 @@ close $semantic_fh;
 my ($prepared_fh, $prepared_path) = tempfile(UNLINK=>1);
 close $prepared_fh;
 my $prepared_job = {id=>'preview-test', state=>'running', request_path=>$prepared_path, semantic_path=>$semantic_path};
-my $prepared_built = {request=>{job_id=>'preview-test',artifacts=>{candidate_identities=>{path=>'/private/id',sha256=>'b' x 64}}},
-    options=>{},capability=>{}};
+my $prepared_built = {request=>{job_id=>'preview-test',selection=>{guidance_as_of_unix_seconds=>100},
+        artifacts=>{candidate_identities=>{path=>'/private/id',sha256=>'b' x 64}}},
+    options=>{guidance_provider_policies=>{test=>{valid=>1,enabled=>1,effective=>{strength=>50}}}},
+    capability=>{discovered_guidance_providers=>[{provider_id=>'test',available=>1,
+        descriptor=>{native_spi=>{provider_id=>'native'},controls=>[{key=>'strength',guidance_channel=>'rating'}]}}]}};
 my $prepared_registry = Plugins::BlissGuidance::ResourceLease->new;
 my $saved_flag;
 my $released = 0;
@@ -127,13 +135,11 @@ my $released = 0;
     };
     local *Plugins::BetterCallBliss::Jobs::_artifact_descriptor = sub { return {path=>$_[0],sha256=>'a' x 64} };
     local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { $saved_flag=$_[0]{_guidance_unconfirmed_readers}; return 1 };
-    local *Plugins::BetterCallBliss::RequestBuilder::normalize_request_types = sub { };
-    local *Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons = sub {
-        my ($request,$capability,$inputs)=@_;
-        my $lease_registry=$inputs->{guidance_lease_registry};
-        $lease_registry->hold('lease-real',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$released++}},[$resource],[]) or die 'lease';
-        $inputs->{guidance_lease_records}=[{lease_id=>'lease-real',provider_id=>'native'}];
-        $request->{guidance_addons}=[{id=>'native',resources_v3=>[$resource],artifacts=>[]}];
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub {
+        my ($provider,$effective,$context)=@_;
+        $context->{register_resource_lease_v1}->({durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$released++}});
+        return {id=>'native',spi_version=>3,program=>'/trusted/provider',options=>{},
+            resources=>[],resources_v3=>[$resource],artifacts=>[]};
     };
     my $prepare = sub { return 0 unless defined &Plugins::BetterCallBliss::Jobs::_prepare_guidance_request;
         return Plugins::BetterCallBliss::Jobs::_prepare_guidance_request(@_) };
