@@ -279,6 +279,17 @@ sub _cleanup_scan_snapshot {
     }
 }
 
+sub _guidance_lease_registry {
+    my $supported = shift;
+    return unless $supported;
+    local @INC = (File::Basename::dirname(__FILE__), @INC);
+    return unless eval { require Plugins::BlissGuidance::ResourceLease; 1 };
+    my $class = 'Plugins::BlissGuidance::ResourceLease';
+    return unless $class->can('new') && $class->can('hold') && $class->can('matches')
+        && $class->can('bind_optimizer') && $class->can('settle_from_optimizer');
+    return eval { $class->new };
+}
+
 sub _bind_guidance_leases {
     my ($job, $registry, $records) = @_;
     return 1 unless ref($records) eq 'ARRAY' && @$records;

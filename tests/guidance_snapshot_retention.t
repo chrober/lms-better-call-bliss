@@ -37,6 +37,7 @@ BEGIN {
 }
 require './BetterCallBliss/Jobs.pm';
 require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
+$INC{'Plugins/BlissGuidance/ResourceLease.pm'} = __FILE__;
 require './BetterCallBliss/GuidanceLeaseCoordinator.pm';
 $INC{'Plugins/BetterCallBliss/GuidanceLeaseCoordinator.pm'} = __FILE__;
 {
@@ -101,4 +102,9 @@ my $failed_job = {id=>'preview-test',state=>'running',request_path=>$request_pat
         [{lease_id=>'lease-2',provider_id=>'native'}]), 'persistence failure prevents native launch');
 }
 ok($failed_job->{_guidance_unconfirmed_readers}, 'failed binding remains conservatively protected in memory');
+my $registry_factory = sub { return undef unless defined &Plugins::BetterCallBliss::Jobs::_guidance_lease_registry;
+    return Plugins::BetterCallBliss::Jobs::_guidance_lease_registry(@_) };
+ok(!$registry_factory->(0), 'old optimizer cannot activate the snapshot lease path');
+my $available_registry = $registry_factory->(1);
+ok($available_registry && $available_registry->can('settle_from_optimizer'), 'capable optimizer may use the compatible registry');
 done_testing();
