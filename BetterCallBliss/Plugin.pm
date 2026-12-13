@@ -24,6 +24,7 @@ use Plugins::BetterCallBliss::Defaults qw(
     ensure_guidance_provider_state
     migrate_artist_identity
 );
+use Plugins::BetterCallBliss::GuidanceLeaseCoordinator;
 use Plugins::BetterCallBliss::Jobs;
 use Plugins::BetterCallBliss::RouteMode;
 use Plugins::BetterCallBliss::UserNotification;
@@ -84,6 +85,9 @@ sub initPlugin {
         _optimizerSupportsCandidateLibraryScope($optimizer_binary);
     my $optimizer_supports_guidance_spi_v2 =
         _optimizerSupportsGuidanceSpiV2($optimizer_binary);
+    my $optimizer_supports_v3_reader_lifecycle =
+        Plugins::BetterCallBliss::GuidanceLeaseCoordinator::supports_optimizer(
+            _binaryVersionOutput($optimizer_binary));
     $optimizer_supports_destination_blocks =
         _optimizerSupportsDestinationBlocks($optimizer_binary);
     $optimizer_supports_fixed_gap_count =
@@ -111,6 +115,7 @@ sub initPlugin {
         $optimizer_binary,
         $optimizer_supports_progress,
         $optimizer_supports_trusted_request,
+        $optimizer_supports_v3_reader_lifecycle,
     );
     Plugins::BetterCallBliss::ContextMenu::init(
         $optimizer_supports_destination_blocks,

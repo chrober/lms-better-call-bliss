@@ -2,7 +2,7 @@ use strict;
 use warnings;
 use FindBin;
 use File::Spec;
-use Test::More tests => 170;
+use Test::More tests => 171;
 
 my $root = File::Spec->catdir($FindBin::Bin, '..');
 my $plugin = File::Spec->catdir($root, 'BetterCallBliss');
@@ -589,6 +589,11 @@ like(
     $plugin_module,
     qr/my \$optimizer_supports_guidance_spi_v2\s*=\s*_optimizerSupportsGuidanceSpiV2.*?BlissCompatibility::init\(.*?\$optimizer_supports_guidance_spi_v2/s,
     'plugin requires the generic guidance SPI v2 contract rather than legacy source-specific flags',
+);
+like(
+    $plugin_module,
+    qr/my \$optimizer_supports_v3_reader_lifecycle\s*=.*?GuidanceLeaseCoordinator::supports_optimizer.*?Jobs::init\(.*?\$optimizer_supports_v3_reader_lifecycle/s,
+    'plugin passes the explicit v3 reader lifecycle capability to jobs',
 );
 my $compatibility = slurp(File::Spec->catfile($plugin, 'BlissCompatibility.pm'));
 like(

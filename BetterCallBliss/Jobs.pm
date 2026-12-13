@@ -44,7 +44,8 @@ my $log = Slim::Utils::Log::logger('plugin.bettercallbliss');
 my $server_prefs = preferences('server');
 my $plugin_prefs = preferences('plugin.bettercallbliss');
 my ($optimizer_binary, $job_root, $library_cache_root,
-    $optimizer_supports_progress, $optimizer_supports_trusted_request);
+    $optimizer_supports_progress, $optimizer_supports_trusted_request,
+    $optimizer_supports_v3_reader_lifecycle);
 my %jobs;
 my %retention_notices;
 my %pre_start_cancels;
@@ -100,6 +101,7 @@ sub init {
     $optimizer_binary = shift;
     $optimizer_supports_progress = shift ? 1 : 0;
     $optimizer_supports_trusted_request = shift ? 1 : 0;
+    $optimizer_supports_v3_reader_lifecycle = shift ? 1 : 0;
     my $cache_root = ($server_prefs->get('cachedir') || Slim::Utils::Prefs::dir())
         . '/bettercallbliss';
     $job_root = $cache_root . '/jobs';

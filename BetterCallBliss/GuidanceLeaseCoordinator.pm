@@ -5,6 +5,17 @@ use warnings;
 use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
 
+sub supports_optimizer {
+    my $bytes = shift;
+    return 0 unless defined($bytes) && !ref($bytes);
+    my $metadata = eval { JSON::PP->new->decode($bytes) };
+    return 0 unless ref($metadata) eq 'HASH'
+        && defined($metadata->{program}) && !ref($metadata->{program})
+        && $metadata->{program} eq 'bliss-playlist-optimizer';
+    my $flag = $metadata->{guidance_v3_reader_lifecycle_v1};
+    return JSON::PP::is_bool($flag) && $flag ? 1 : 0;
+}
+
 sub new {
     my ($class, $registry) = @_;
     return bless {registry=>$registry, bindings=>[]}, $class;

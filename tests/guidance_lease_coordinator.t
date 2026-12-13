@@ -9,6 +9,11 @@ require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
 my $loaded = eval { require './BetterCallBliss/GuidanceLeaseCoordinator.pm'; 1 };
 ok($loaded, 'lease coordinator is available');
 unless ($loaded) { done_testing(); exit 0 }
+my $probe = sub { return 0 unless Plugins::BetterCallBliss::GuidanceLeaseCoordinator->can('supports_optimizer');
+    return Plugins::BetterCallBliss::GuidanceLeaseCoordinator::supports_optimizer(@_) };
+ok(!$probe->('{"program":"bliss-playlist-optimizer"}'), 'older optimizer is not accepted');
+ok(!$probe->('{"program":"bliss-playlist-optimizer","guidance_v3_reader_lifecycle_v1":1}'), 'numeric value cannot impersonate a JSON capability flag');
+ok($probe->('{"program":"bliss-playlist-optimizer","guidance_v3_reader_lifecycle_v1":true}'), 'explicit v3 lifecycle capability is accepted');
 my ($fh, $path) = tempfile(UNLINK=>1);
 binmode $fh, ':raw';
 my $resource = {kind=>'features',path=>'/trusted/snapshot',access=>'read_only',
