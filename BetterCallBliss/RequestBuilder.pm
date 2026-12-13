@@ -19,6 +19,7 @@ use Plugins::BetterCallBliss::ExtrasDefaults;
 use Plugins::BetterCallBliss::RepeatIdentity;
 
 my $log = Slim::Utils::Log::logger('plugin.bettercallbliss');
+my $guidance_lease_serial = 0;
 
 sub _yield_to_lms {
     main::idleStreams() if defined &main::idleStreams;
@@ -390,6 +391,11 @@ sub configure_guidance_addons {
         next unless ref($artifacts->{candidate_identities}) eq 'HASH'
             && $artifacts->{candidate_identities}->{path}
             && $artifacts->{candidate_identities}->{sha256};
+        my $registry = $artifacts->{guidance_lease_registry};
+        $registry = undef unless blessed($registry)
+            && $registry->can('hold') && $registry->can('matches')
+            && $registry->can('bind_optimizer') && $registry->can('settle_from_optimizer');
+        my ($registered_lease, $registration_called);
         my $config = eval {
             my $provider_artifacts = ref($artifacts->{provider_artifacts}) eq 'HASH'
                 && ref($artifacts->{provider_artifacts}->{$provider_id}) eq 'HASH'
@@ -407,6 +413,11 @@ sub configure_guidance_addons {
                         'guidance_as_of_unix_seconds',
                     ),
                     %$provider_artifacts,
+                    ($registry ? (register_resource_lease_v1 => sub {
+                        die 'duplicate resource lease registration' if $registration_called++;
+                        $registered_lease = shift;
+                        return 1;
+                    }) : ()),
                 },
             );
         };
@@ -421,6 +432,19 @@ sub configure_guidance_addons {
         if (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                 && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
                 @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
+            my $lease_id = 'bcb-' . ++$guidance_lease_serial;
+            my $held = $registry && ref($config->{artifacts}) eq 'ARRAY'
+                && defined($config->{id}) && !ref($config->{id}) && length($config->{id})
+                && eval { $registry->hold($lease_id, $registered_lease,
+                    $config->{resources_v3}, $config->{artifacts}) };
+            if ($held) {
+                push @{$artifacts->{guidance_lease_records}}, {
+                    lease_id => $lease_id, provider_id => $config->{id},
+                };
+                push @policy, @provider_policy;
+                push @addons, $config;
+                next;
+            }
             push @{$artifacts->{guidance_provider_diagnostics}}, {
                 provider_id => $provider_id,
                 state => 'neutral_failure',

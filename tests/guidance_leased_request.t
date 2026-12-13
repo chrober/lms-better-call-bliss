@@ -1,0 +1,86 @@
+use strict;
+use warnings;
+use Test::More;
+use JSON::PP ();
+
+BEGIN {
+    package main;
+    sub DEBUGLOG () { 0 }
+    package JSON::XS;
+    sub true () { JSON::PP::true() }
+    sub false () { JSON::PP::false() }
+    $INC{'JSON/XS.pm'} = __FILE__;
+    package TestLeaseLog;
+    sub warn {}
+    package Slim::Utils::Log;
+    sub logger { bless {}, 'TestLeaseLog' }
+    $INC{'Slim/Utils/Log.pm'} = __FILE__;
+    for my $module (qw(Slim/Schema Slim/Player/Client Slim/Player/Playlist Slim/Player/Source
+        Plugins/BetterCallBliss/BlissCompatibility Plugins/BetterCallBliss/CandidateInventory
+        Plugins/BetterCallBliss/CandidateLibrary Plugins/BetterCallBliss/DurationTarget
+        Plugins/BetterCallBliss/GuidanceProviderDiscovery Plugins/BetterCallBliss/JobOptions
+        Plugins/BetterCallBliss/ExtrasDefaults Plugins/BetterCallBliss/RepeatIdentity)) {
+        $INC{"$module.pm"} = __FILE__;
+    }
+}
+require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
+require './BetterCallBliss/RequestBuilder.pm';
+
+my $resource = {kind=>'features', path=>'/trusted/snapshot', access=>'read_only',
+    consistency=>{kind=>'snapshot',generation=>'sha256:example'}};
+my $registered;
+my $release_count = 0;
+my $mismatch = 0;
+my $duplicate = 0;
+{
+    no warnings 'redefine';
+    no warnings 'once';
+    *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub {
+        my ($provider, $effective, $context) = @_;
+        $registered = $context->{register_resource_lease_v1};
+        $registered->({durable=>1, guard=>{}, release=>sub {$release_count++},
+            resources=>[$mismatch ? {%$resource, path=>'/other'} : $resource], artifacts=>[]}) if $registered;
+        $registered->({}) if $registered && $duplicate;
+        return {id=>'third-party-native', spi_version=>3, program=>'/trusted/provider',
+            options=>{}, artifacts=>[], resources=>[], resources_v3=>[$resource]};
+    };
+}
+my $capability = {discovered_guidance_providers=>[{provider_id=>'third-party',available=>1,
+    descriptor=>{native_spi=>{provider_id=>'third-party-native'},
+        controls=>[{key=>'strength',guidance_channel=>'rating'}]}}]};
+sub artifacts {
+    return {candidate_identities=>{path=>'/private/candidates',sha256=>'b' x 64},
+        provider_policies=>{'third-party'=>{valid=>1,enabled=>1,effective=>{strength=>50}}}};
+}
+sub request { return {job_id=>'preview-test',selection=>{guidance_as_of_unix_seconds=>100}} }
+
+my $unleased = request();
+Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($unleased, $capability, artifacts());
+is_deeply($unleased->{guidance_addons}, [], 'without a lease registry immutable providers remain disabled');
+
+my $registry = Plugins::BlissGuidance::ResourceLease->new;
+my $inputs = artifacts();
+$inputs->{guidance_lease_registry} = $registry;
+my $leased = request();
+Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($leased, $capability, $inputs);
+is(scalar @{$leased->{guidance_addons}}, 1, 'a matching durable lease admits the immutable provider');
+is(scalar @{$inputs->{guidance_lease_records} || []}, 1, 'lease is retained for the job lifecycle');
+my $record = $inputs->{guidance_lease_records}[0] || {};
+is($record->{provider_id}, 'third-party-native', 'lease is bound to the native provider identity');
+ok($registry->matches($record->{lease_id}, [$resource], []), 'lease covers the exact native launch descriptors');
+is($release_count, 0, 'request construction does not release the reader lease');
+
+$mismatch = 1;
+my $bad = request();
+my $bad_inputs = artifacts();
+$bad_inputs->{guidance_lease_registry} = Plugins::BlissGuidance::ResourceLease->new;
+Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($bad, $capability, $bad_inputs);
+is_deeply($bad->{guidance_addons}, [], 'mismatched resource lease fails closed');
+$mismatch = 0;
+$duplicate = 1;
+my $double = request();
+my $double_inputs = artifacts();
+$double_inputs->{guidance_lease_registry} = Plugins::BlissGuidance::ResourceLease->new;
+Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($double, $capability, $double_inputs);
+is_deeply($double->{guidance_addons}, [], 'duplicate lease registration fails closed');
+done_testing();
