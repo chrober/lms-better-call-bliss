@@ -271,7 +271,7 @@ sub _history_busy_end {
 sub _cleanup_scan_snapshot {
     my ($job) = @_;
     my $process = $job && $job->{_scan_snapshot_process} || return;
-    return if $job->{_history_busy};
+    return if $job->{_history_busy} || $job->{_guidance_unconfirmed_readers};
     if (eval { $process->cleanup(discard_inventory => 1); 1 }) {
         delete $job->{_scan_snapshot_process};
     } else {
