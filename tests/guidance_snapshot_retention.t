@@ -87,6 +87,8 @@ ok($registry->hold('lease-1',{durable=>1,guard=>{},resources=>[$resource],artifa
     'fixture lease is retained');
 my $launch_job = {id=>'preview-test',state=>'running',request_path=>$request_path};
 my $records = [{lease_id=>'lease-1',provider_id=>'native'}];
+ok(!Plugins::BetterCallBliss::Jobs::_bind_guidance_leases($launch_job,$registry,{}),
+    'malformed lease records cannot be treated as no leases');
 my $persisted;
 {
     no warnings 'redefine';

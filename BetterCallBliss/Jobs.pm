@@ -294,7 +294,9 @@ sub _guidance_lease_registry {
 
 sub _bind_guidance_leases {
     my ($job, $registry, $records) = @_;
-    return 1 unless ref($records) eq 'ARRAY' && @$records;
+    return 1 unless defined $records;
+    return 0 unless ref($records) eq 'ARRAY';
+    return 1 unless @$records;
     return 0 unless $job && blessed($registry)
         && eval { require Plugins::BetterCallBliss::GuidanceLeaseCoordinator; 1 };
     my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry);
