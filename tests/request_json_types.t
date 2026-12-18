@@ -409,6 +409,48 @@ $built->{capability}->{bounded_signal_families_v1} = 1;
     like($jobs_source, qr/track_identities\s*=>\s*\$built->\{request\}->\{artifacts\}\s*->\{track_identities\}/s,
         'optimizer launch forwards the trusted identity artifact to guidance configuration');
 }
+{
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub {
+        my ($provider) = @_;
+        return {id=>$provider->{descriptor}{native_spi}{provider_id}, spi_version=>3,
+            program=>'/trusted/provider', options=>{}, artifacts=>[], resources=>[]};
+    };
+    my @providers = (
+        {provider_id=>'lastfm', available=>1, descriptor=>{
+            native_spi=>{provider_id=>'lastfm-guidance'}, controls=>[
+                {key=>'artist_mode'},
+                {key=>'artist_level', guidance_channel=>'lastfm_artist', guidance_policy=>'target_share_or_bounded', guidance_mode_key=>'artist_mode'},
+                {key=>'track_level', guidance_channel=>'lastfm_track'},
+            ]}},
+        {provider_id=>'listenbrainz', available=>1, descriptor=>{
+            native_spi=>{provider_id=>'listenbrainz-guidance'}, controls=>[
+                {key=>'artist_mode'},
+                {key=>'artist_level', guidance_channel=>'listenbrainz_artist', guidance_policy=>'target_share_or_bounded', guidance_mode_key=>'artist_mode'},
+            ]}},
+        {provider_id=>'library-signals', available=>1, descriptor=>{
+            native_spi=>{provider_id=>'library-signals-guidance'}, controls=>[
+                {key=>'playcount_influence', guidance_channel=>'playcount'},
+            ]}},
+    );
+    my $request = {selection=>{guidance_as_of_unix_seconds=>1790208000}};
+    my $artifacts = {candidate_identities=>{path=>'/private/candidates',sha256=>'b' x 64}, provider_policies=>{
+        lastfm=>{valid=>1,enabled=>1,effective=>{artist_mode=>'target_share',artist_level=>75,track_level=>25}},
+        listenbrainz=>{valid=>1,enabled=>1,effective=>{artist_mode=>'bounded_influence',artist_level=>60}},
+        'library-signals'=>{valid=>1,enabled=>1,effective=>{playcount_influence=>-80}},
+    }};
+    Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($request,
+        {discovered_guidance_providers=>\@providers}, $artifacts);
+    is_deeply([map {$_->{id}} @{$request->{guidance_addons}}],
+        [qw(lastfm-guidance listenbrainz-guidance library-signals-guidance)],
+        'all three enabled SPIv3 providers reach the optimizer');
+    is_deeply($request->{guidance_policy}, [
+        {provider_id=>'lastfm-guidance',channel=>'lastfm_artist',weight=>1,target_percent=>75},
+        {provider_id=>'lastfm-guidance',channel=>'lastfm_track',weight=>0.25},
+        {provider_id=>'listenbrainz-guidance',channel=>'listenbrainz_artist',weight=>0.6},
+        {provider_id=>'library-signals-guidance',channel=>'playcount',weight=>-0.8},
+    ], 'simultaneous provider policies retain their separate modes and signed weights');
+}
 Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons(
     $built->{request},
     $built->{capability},
