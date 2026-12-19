@@ -4,7 +4,7 @@
   <icon>plugins/BetterCallBliss/html/images/bettercallbliss_svg.png</icon>
   <name>PLUGIN_BETTERCALLBLISS_NAME</name>
   <module>Plugins::BetterCallBliss::Plugin</module>
-  <version>0.22.21</version>
+  <version>0.22.22</version>
   <description>PLUGIN_BETTERCALLBLISS_DESC</description>
   <creator>Christoph O'Bermair</creator>
   <defaultState>

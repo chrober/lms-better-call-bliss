@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.22
+
+- Retain WARN as the default plugin log level.
+- Include the updated plugin icon.
+
 ## 0.22.21
 
 - Report enabled guidance providers and their actual contributions in preview summaries.
