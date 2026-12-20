@@ -482,4 +482,42 @@ my @aggregate_counts = Plugins::BetterCallBliss::LogDiagnostics::_guidance_count
 is($aggregate_counts[2], 1, 'album play-count counts in the established play-count log field');
 is($aggregate_counts[3], 1, 'artist last-played counts in the established last-played log field');
 is($aggregate_counts[5], 0, 'aggregate-guided additions are not logged as unguided');
+
+# Captured by executing result_info_lines from the released main branch.
+my $released_log_fixture = {
+    track_count => 2,
+    final_track_count => 4,
+    added_track_count => 2,
+    options => { lastfm_enabled => 1 },
+    additions => [
+        { track_id => 'a', guidance_contributions => [
+            { provider_id => 'lastfm-guidance', channel => 'lastfm_artist',
+              contribution => 0.25, rationale => 'Last.fm similar artist' },
+        ] },
+        { track_id => 'b', guidance_contributions => [
+            { provider_id => 'library-signals-guidance', channel => 'playcount',
+              contribution => -0.1, rationale => 'Play count' },
+        ] },
+    ],
+    labels => {
+        a => { artist => 'Artist A', title => 'Song A' },
+        b => { artist => 'Artist B', title => 'Song B' },
+    },
+    final_track_ids => [qw(a b)],
+};
+is_deeply(
+    Plugins::BetterCallBliss::LogDiagnostics::result_info_lines($released_log_fixture),
+    [
+        'Result: 2 source tracks -> 4 final tracks; 2 additions.',
+        'Optimizer result: strategy unknown; 0 usable library tracks; 0 eligible candidates; 0 reference observations; semantic mode not applicable.',
+        'Last.fm evidence: unknown.',
+        'Optional guidance: 0 added tracks received Last.fm similar-track guidance, 1 similar-artist guidance, 1 play-count guidance, 0 last-played guidance, 0 library-age guidance; 0 received no optional adjustment.',
+        'Addition 1: Artist A - Song A [Last.fm similar-artist boost +0.2500 (Last.fm similar artist)].',
+        'Addition 2: Artist B - Song B [play-count penalty -0.1000 (Play count)].',
+        'Selected route (2):',
+        '  1. Artist A - Song A',
+        '  2. Artist B - Song B',
+    ],
+    'complete preview result log matches the released main-branch format',
+);
 done_testing();
