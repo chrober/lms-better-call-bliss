@@ -31,8 +31,9 @@ sub summary {
         my $metadata = $providers->{$item->{provider_id} || ''};
         if (ref($metadata) eq 'HASH' && ref($metadata->{channel_labels}) eq 'HASH'
                 && exists $metadata->{channel_labels}->{$channel}) {
-            $label = Plugins::BlissGuidance::Presentation::channel_label(
+            my $translated_label = Plugins::BlissGuidance::Presentation::channel_label(
                 $metadata, $channel, $presentation->{translate});
+            $label = $translated_label if length($translated_label) && $translated_label ne $channel;
         }
         my $contribution = 0 + ($item->{contribution} || 0);
         my $effect = $contribution > 0 ? 'boost'
@@ -41,10 +42,20 @@ sub summary {
         my $rationale = $item->{rationale};
         if (ref($item->{explanations}) eq 'ARRAY'
                 && (ref($metadata) eq 'HASH' || !defined($rationale) || !length($rationale))) {
-            my @explanations = grep { length $_ } map {
-                Plugins::BlissGuidance::Presentation::explanation($metadata, $_, $presentation->{translate})
-            } @{$item->{explanations}};
-            $rationale = join('; ', @explanations) if @explanations;
+            my (@explanations, @translated);
+            for my $explanation (@{$item->{explanations}}) {
+                my $text = Plugins::BlissGuidance::Presentation::explanation(
+                    $metadata, $explanation, $presentation->{translate});
+                next unless length $text;
+                push @explanations, $text;
+                my $fallback = Plugins::BlissGuidance::Presentation::explanation(undef, $explanation, undef);
+                push @translated, $text if $text ne $fallback;
+            }
+            if (@translated) {
+                $rationale = join('; ', @translated);
+            } elsif ((!defined($rationale) || !length($rationale)) && @explanations) {
+                $rationale = join('; ', @explanations);
+            }
         }
         push @parts, "$label $effect $amount"
             . (defined $rationale && length $rationale ? " ($rationale)" : '');

@@ -38,4 +38,26 @@ my $legacy = Plugins::BetterCallBliss::GuidanceReporting::summary([
 ]);
 is($legacy, 'ListenBrainz similar-track boost +0.1000 (ListenBrainz similar track)',
     'existing log formatting is unchanged when no presentation metadata is supplied');
+my $unknown_explanation = Plugins::BetterCallBliss::GuidanceReporting::summary([
+    {provider_id=>'listenbrainz-guidance', channel=>'listenbrainz_track', contribution=>0.1,
+        rationale=>'ListenBrainz similar track', explanations=>[{message_key=>'listenbrainz.new_reason'}]},
+], {providers=>{'listenbrainz-guidance'=>{channel_labels=>{listenbrainz_track=>'TRACK_LABEL'}, explanations=>{}}},
+    translate=>sub { return $_[0] eq 'TRACK_LABEL' ? 'ListenBrainz similar-track' : $_[0] }});
+is($unknown_explanation, 'ListenBrainz similar-track boost +0.1000 (ListenBrainz similar track)',
+    'unknown structured explanation retains the existing readable rationale');
+my $missing_translation = Plugins::BetterCallBliss::GuidanceReporting::summary([
+    {provider_id=>'listenbrainz-guidance', channel=>'listenbrainz_track', contribution=>0.1,
+        rationale=>'ListenBrainz similar track', explanations=>[{message_key=>'listenbrainz.similar_track'}]},
+], {providers=>{'listenbrainz-guidance'=>{channel_labels=>{listenbrainz_track=>'TRACK_LABEL'},
+    explanations=>{'listenbrainz.similar_track'=>'MISSING_TOKEN'}}},
+    translate=>sub { return $_[0] eq 'TRACK_LABEL' ? 'ListenBrainz similar-track' : $_[0] }});
+is($missing_translation, 'ListenBrainz similar-track boost +0.1000 (ListenBrainz similar track)',
+    'missing explanation translation retains the existing readable rationale');
+my $missing_label = Plugins::BetterCallBliss::GuidanceReporting::summary([
+    {provider_id=>'listenbrainz-guidance', channel=>'listenbrainz_track', contribution=>0.1,
+        rationale=>'ListenBrainz similar track'},
+], {providers=>{'listenbrainz-guidance'=>{channel_labels=>{listenbrainz_track=>'MISSING_LABEL'}}},
+    translate=>sub { return $_[0] }});
+is($missing_label, 'ListenBrainz similar-track boost +0.1000 (ListenBrainz similar track)',
+    'missing channel-label translation retains the existing readable label');
 done_testing();
