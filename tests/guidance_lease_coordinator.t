@@ -53,4 +53,81 @@ push @{$request->{guidance_addons}}, $request->{guidance_addons}[0];
 open my $duplicate, '>:raw', $path or die $!; print {$duplicate} JSON::PP->new->utf8->canonical->encode($request); close $duplicate;
 ok(!$coordinator2->bind('preview-123-test',$path,$records), 'duplicate native identities cannot bind');
 is($released,1,'rejected bindings do not release or misattribute the resource');
+
+# A successful result may prove only one of several provider readers exited.
+# Releasing all leases, or forgetting the unresolved lease, risks deleting an
+# immutable snapshot while its reader is still running.
+{
+    my ($multi_fh, $multi_path) = tempfile(UNLINK=>1);
+    binmode $multi_fh, ':raw';
+    my $resource_a = {%$resource, path=>'/trusted/provider-a'};
+    my $resource_b = {%$resource, path=>'/trusted/provider-b'};
+    my $multi_request = {job_id=>'preview-multi', guidance_addons=>[
+        {id=>'provider-a',resources_v3=>[$resource_a],artifacts=>[]},
+        {id=>'provider-b',resources_v3=>[$resource_b],artifacts=>[]},
+    ]};
+    my $multi_json = JSON::PP->new->utf8->canonical->encode($multi_request);
+    print {$multi_fh} $multi_json; close $multi_fh;
+    my $multi_registry = Plugins::BlissGuidance::ResourceLease->new;
+    my ($released_a, $released_b) = (0, 0);
+    ok($multi_registry->hold('lease-a',{durable=>1,guard=>{},resources=>[$resource_a],artifacts=>[],release=>sub {$released_a++}},[$resource_a],[]),
+        'first independent provider lease is held');
+    ok($multi_registry->hold('lease-b',{durable=>1,guard=>{},resources=>[$resource_b],artifacts=>[],release=>sub {$released_b++}},[$resource_b],[]),
+        'second independent provider lease is held');
+    my $multi = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($multi_registry);
+    ok($multi->bind('preview-multi',$multi_path,[
+        {lease_id=>'lease-a',provider_id=>'provider-a'},
+        {lease_id=>'lease-b',provider_id=>'provider-b'},
+    ]), 'both leases bind to the same frozen job request');
+    my $multi_result = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',
+        job_id=>'preview-multi',request_sha256=>sha256_hex($multi_json),
+        guidance_reader_lifecycle=>[
+            {provider_id=>'provider-a',state=>'reaped'},
+            {provider_id=>'provider-b',state=>'unconfirmed'},
+        ]};
+    ok(!$multi->settle($multi_path,$multi_result), 'partial proof does not settle the whole job');
+    is($released_a,1,'confirmed reader releases only its own resource');
+    is($released_b,0,'unconfirmed reader retains its resource');
+    $multi_result->{guidance_reader_lifecycle}[1]{state} = 'reaped';
+    ok($multi->settle($multi_path,$multi_result), 'later proof settles the remaining lease');
+    is($released_a,1,'already released lease is not released twice');
+    is($released_b,1,'remaining lease releases exactly once');
+}
+
+# Two simultaneous jobs may use the same provider ID. Reader proof for one
+# job must never release the other job's lease.
+{
+    my $shared_registry = Plugins::BlissGuidance::ResourceLease->new;
+    my (%coordinators, %paths, %results, %counts);
+    for my $job (qw(preview-job-one preview-job-two)) {
+        my ($job_fh, $job_path) = tempfile(UNLINK=>1);
+        binmode $job_fh, ':raw';
+        my $job_request = {job_id=>$job, guidance_addons=>[
+            {id=>'shared-provider', resources_v3=>[$resource], artifacts=>[]},
+        ]};
+        my $job_json = JSON::PP->new->utf8->canonical->encode($job_request);
+        print {$job_fh} $job_json; close $job_fh;
+        my $lease_id = 'lease-' . $job;
+        ok($shared_registry->hold($lease_id,{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],
+            release=>sub {$counts{$job}++}},[$resource],[]), "$job has its own lease");
+        my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($shared_registry);
+        ok($coordinator->bind($job,$job_path,[{lease_id=>$lease_id,provider_id=>'shared-provider'}]),
+            "$job binds its own request");
+        $coordinators{$job} = $coordinator;
+        $paths{$job} = $job_path;
+        $results{$job} = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',
+            job_id=>$job,request_sha256=>sha256_hex($job_json),
+            guidance_reader_lifecycle=>[{provider_id=>'shared-provider',state=>'reaped'}]};
+    }
+    ok(!$coordinators{'preview-job-two'}->settle($paths{'preview-job-two'},$results{'preview-job-one'}),
+        'one job cannot settle another job with the same provider ID');
+    is($counts{'preview-job-two'} || 0,0,'other job resource remains held');
+    ok($coordinators{'preview-job-one'}->settle($paths{'preview-job-one'},$results{'preview-job-one'}),
+        'first job settles using its own proof');
+    is($counts{'preview-job-one'},1,'first job releases its lease exactly once');
+    is($counts{'preview-job-two'} || 0,0,'first job release does not release the second');
+    ok($coordinators{'preview-job-two'}->settle($paths{'preview-job-two'},$results{'preview-job-two'}),
+        'second job subsequently settles using its own proof');
+    is($counts{'preview-job-two'},1,'second job releases its own lease exactly once');
+}
 done_testing();
