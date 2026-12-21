@@ -35,4 +35,34 @@ if ($saved) {
 } else {
     fail('confirmed cleanup permits ordinary retention policy');
 }
+
+# Reloading history after a server restart must preserve unconfirmed readers
+# even under multiple retention limits, without retaining unrelated jobs.
+{
+    my $restart_root = tempdir(CLEANUP=>1);
+    my @cases = (
+        ['preview-2000-failed','failed',1],
+        ['preview-2001-cancelled','cancelled',1],
+        ['preview-2002-ordinary','failed',0],
+    );
+    my $before_restart = Plugins::BetterCallBliss::JobHistory->new($restart_root);
+    for my $case (@cases) {
+        my ($job_id,$state,$unconfirmed) = @$case;
+        make_path("$restart_root/$job_id");
+        open my $artifact, '>', "$restart_root/$job_id/private-artifact" or die $!;
+        print {$artifact} 'retained data'; close $artifact or die $!;
+        $before_restart->save({id=>$job_id,state=>$state,started_at=>1,options=>{},capability=>{},
+            _guidance_unconfirmed_readers=>$unconfirmed});
+    }
+    my $after_restart = Plugins::BetterCallBliss::JobHistory->new($restart_root);
+    my @removed = $after_restart->prune({}, {count=>0,days=>1,max_bytes=>1,now=>200000});
+    is_deeply(\@removed,['preview-2002-ordinary'],
+        'retention pressure removes only the unrelated unprotected job after reload');
+    ok(-f "$restart_root/preview-2000-failed/private-artifact",'failed job retains unconfirmed reader artifacts');
+    ok(-f "$restart_root/preview-2001-cancelled/private-artifact",'cancelled job retains unconfirmed reader artifacts');
+    ok(!-d "$restart_root/preview-2002-ordinary",'ordinary old job remains eligible for deletion');
+    my @remaining = $after_restart->load;
+    is(scalar @remaining,2,'both protected jobs survive history reload and pruning');
+    ok(!grep(!$_->{_guidance_unconfirmed_readers}, @remaining),'both retained records remain protected');
+}
 done_testing();
