@@ -159,4 +159,54 @@ $prepared_job->{artifact} = {schema_version=>1,artifact_kind=>'contextual-bridge
 ok(Plugins::BetterCallBliss::Jobs::_settle_guidance_leases($prepared_job,0), 'matching optimizer result settles the bound job lease');
 is($released,1, 'provider release runs exactly once after confirmed exit');
 ok(!$prepared_job->{_guidance_unconfirmed_readers}, 'confirmed result permits eventual job cleanup');
+
+# Exercise the real job/coordinator/registry boundary with partial proof from
+# two providers. A snapshot must survive until the last reader is confirmed.
+{
+    my ($multi_fh, $multi_path) = tempfile(UNLINK=>1);
+    binmode $multi_fh, ':raw';
+    my $resource_a = {%$resource, path=>'/trusted/provider-a'};
+    my $resource_b = {%$resource, path=>'/trusted/provider-b'};
+    my $multi_request = {job_id=>'preview-partial',guidance_addons=>[
+        {id=>'provider-a',resources_v3=>[$resource_a],artifacts=>[]},
+        {id=>'provider-b',resources_v3=>[$resource_b],artifacts=>[]},
+    ]};
+    my $multi_bytes = JSON::PP->new->utf8->canonical->encode($multi_request);
+    print {$multi_fh} $multi_bytes; close $multi_fh;
+    my $multi_registry = Plugins::BlissGuidance::ResourceLease->new;
+    my ($released_a,$released_b) = (0,0);
+    ok($multi_registry->hold('lease-a',{durable=>1,guard=>{},resources=>[$resource_a],artifacts=>[],release=>sub {$released_a++}},[$resource_a],[]),
+        'partial job holds first lease');
+    ok($multi_registry->hold('lease-b',{durable=>1,guard=>{},resources=>[$resource_b],artifacts=>[],release=>sub {$released_b++}},[$resource_b],[]),
+        'partial job holds second lease');
+    my $multi_snapshot = bless {}, 'SnapshotFixture';
+    my $multi_job = {id=>'preview-partial',state=>'running',request_path=>$multi_path,
+        _scan_snapshot_process=>$multi_snapshot};
+    {
+        no warnings 'redefine';
+        local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { 1 };
+        ok(Plugins::BetterCallBliss::Jobs::_bind_guidance_leases($multi_job,$multi_registry,[
+            {lease_id=>'lease-a',provider_id=>'provider-a'},
+            {lease_id=>'lease-b',provider_id=>'provider-b'},
+        ]), 'partial job binds both leases before launch');
+    }
+    $multi_job->{artifact} = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',
+        job_id=>'preview-partial',request_sha256=>sha256_hex($multi_bytes),
+        guidance_reader_lifecycle=>[
+            {provider_id=>'provider-a',state=>'reaped'},
+            {provider_id=>'provider-b',state=>'unconfirmed'},
+        ]};
+    ok(!Plugins::BetterCallBliss::Jobs::_settle_guidance_leases($multi_job,0),
+        'partial reader proof keeps the job unsettled');
+    is($released_a,1,'confirmed provider releases its lease');
+    is($released_b,0,'unconfirmed provider retains its lease');
+    Plugins::BetterCallBliss::Jobs::_cleanup_scan_snapshot($multi_job);
+    ok(!$multi_snapshot->{cleaned},'scan snapshot remains available to the unconfirmed reader');
+    $multi_job->{artifact}{guidance_reader_lifecycle}[1]{state} = 'reaped';
+    ok(Plugins::BetterCallBliss::Jobs::_settle_guidance_leases($multi_job,0),
+        'job settles after every reader has proof');
+    is($released_b,1,'last lease releases exactly once');
+    Plugins::BetterCallBliss::Jobs::_cleanup_scan_snapshot($multi_job);
+    is($multi_snapshot->{cleaned},1,'scan snapshot can be removed after all readers exit');
+}
 done_testing();
