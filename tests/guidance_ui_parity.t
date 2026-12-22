@@ -9,11 +9,11 @@ my %canonical = (
     'BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm'
         => '3aa35f5e649e9004441dab0253305631a26059a961e01d4becb55bf1eb334a0a',
     'BetterCallBliss/Plugins/BlissGuidance/SettingsModel.pm'
-        => 'e5eeb1ef1d2dd42badb0af8050e83606822e7ff1619530d1ca9d642abb27f452',
+        => '0f9718d4325a071fb9b9480b04d4f23885994136b3209ae5318c73f4514f224b',
     'BetterCallBliss/Plugins/BlissGuidance/Policy.pm'
         => '6aef9836b94b48b1f702d66aad625b2556f8c91f69006033defff5e029a40f0a',
     'BetterCallBliss/HTML/EN/plugins/BlissGuidance/settings/guidance-provider-controls.html'
-        => '58233031bb6895ad5c2118ec4be442a42d762de1e5ceaa00f982cb9ac169f38d',
+        => '5c00893c6005103d66cc70fc430381306746dc1727aad09551110a8d0baaa8c6',
     'BetterCallBliss/HTML/EN/plugins/BlissGuidance/settings/guidance-provider-controls.js'
         => '0957041d2ace48096e9ec101006a8f7185ade8e467b13a130170fb3488672c4e',
 );
