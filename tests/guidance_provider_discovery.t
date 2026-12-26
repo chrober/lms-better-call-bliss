@@ -231,5 +231,20 @@ is_deeply(
     [{ kind => 'semantic-evidence-v1', path => '/trusted/artifact.json' }],
     'provider acquisition hook returns its trusted artifact descriptor asynchronously',
 );
+{
+    no warnings 'redefine';
+    my $lease = {durable=>1, guard=>{}, release=>sub {}};
+    local *Plugins::GuidanceEnvironment::Plugin::guidance_provider_acquire_artifacts_v1 = sub {
+        $_[3]->({available=>1, artifacts=>[{kind=>'semantic-evidence-v1', path=>'/trusted/artifact.json'}],
+            artifact_lease_v1=>$lease});
+    };
+    Plugins::BetterCallBliss::GuidanceProviderDiscovery::acquire_artifacts(
+        $environment_provider, {}, {}, sub { $acquisition = shift });
+    is($acquisition->{artifact_lease_v1}, $lease, 'acquisition retains a provider-owned durable artifact lease');
+    $lease->{durable} = 0;
+    Plugins::BetterCallBliss::GuidanceProviderDiscovery::acquire_artifacts(
+        $environment_provider, {}, {}, sub { $acquisition = shift });
+    ok(!$acquisition->{available}, 'an invalid artifact lease fails closed');
+}
 
 done_testing;

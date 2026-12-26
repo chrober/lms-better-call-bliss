@@ -32,17 +32,21 @@ my $registered;
 my $release_count = 0;
 my $mismatch = 0;
 my $duplicate = 0;
+my $artifact_only = 0;
+my $artifact = {kind=>'fixture-evidence-v1', path=>'/trusted/evidence', sha256=>'a' x 64};
 {
     no warnings 'redefine';
     no warnings 'once';
     *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub {
         my ($provider, $effective, $context) = @_;
         $registered = $context->{register_resource_lease_v1};
+        my $resources = $artifact_only ? [] : [$mismatch ? {%$resource, path=>'/other'} : $resource];
+        my $artifacts = $artifact_only ? [$artifact] : [];
         $registered->({durable=>1, guard=>{}, release=>sub {$release_count++},
-            resources=>[$mismatch ? {%$resource, path=>'/other'} : $resource], artifacts=>[]}) if $registered;
+            resources=>$resources, artifacts=>$artifacts}) if $registered;
         $registered->({}) if $registered && $duplicate;
         return {id=>'third-party-native', spi_version=>3, program=>'/trusted/provider',
-            options=>{}, artifacts=>[], resources=>[], resources_v3=>[$resource]};
+            options=>{}, artifacts=>$artifacts, resources=>[], resources_v3=>$artifact_only ? [] : [$resource]};
     };
 }
 my $capability = {discovered_guidance_providers=>[{provider_id=>'third-party',available=>1,
@@ -69,6 +73,17 @@ my $record = $inputs->{guidance_lease_records}[0] || {};
 is($record->{provider_id}, 'third-party-native', 'lease is bound to the native provider identity');
 ok($registry->matches($record->{lease_id}, [$resource], []), 'lease covers the exact native launch descriptors');
 is($release_count, 0, 'request construction does not release the reader lease');
+
+$artifact_only = 1;
+my $artifact_registry = Plugins::BlissGuidance::ResourceLease->new;
+my $artifact_inputs = artifacts();
+$artifact_inputs->{guidance_lease_registry} = $artifact_registry;
+my $artifact_request = request();
+Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($artifact_request, $capability, $artifact_inputs);
+is(scalar @{$artifact_inputs->{guidance_lease_records} || []}, 1, 'an artifact-only lease is retained for the optimizer lifecycle');
+my $artifact_record = $artifact_inputs->{guidance_lease_records}[0] || {};
+ok($artifact_registry->matches($artifact_record->{lease_id}, [], [$artifact]), 'artifact-only lease binds the exact artifact');
+$artifact_only = 0;
 
 $mismatch = 1;
 my $bad = request();

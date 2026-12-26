@@ -429,14 +429,14 @@ sub configure_guidance_addons {
             };
             next;
         }
-        if (grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
+        if ($registered_lease || grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                 && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
                 @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
             my $lease_id = 'bcb-' . ++$guidance_lease_serial;
             my $held = $registry && ref($config->{artifacts}) eq 'ARRAY'
                 && defined($config->{id}) && !ref($config->{id}) && length($config->{id})
                 && eval { $registry->hold($lease_id, $registered_lease,
-                    $config->{resources_v3}, $config->{artifacts}) };
+                    ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [], $config->{artifacts}) };
             if ($held) {
                 push @{$artifacts->{guidance_lease_records}}, {
                     lease_id => $lease_id, provider_id => $config->{id},
