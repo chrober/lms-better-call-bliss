@@ -82,6 +82,21 @@ require 'BetterCallBliss/GuidanceProviderDiscovery.pm';
 
 {
     my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
+    $descriptor->{presentation} = {similarity_logging=>{source_label=>'Example', compact_label=>'example',
+        channel_roles=>{playcount=>'artist'}}};
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '',
+        'provider-neutral similarity presentation is accepted');
+    $descriptor->{presentation}{similarity_logging}{channel_roles}{unknown} = 'track';
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/similarity.*channel/i,
+        'similarity presentation cannot claim an undeclared channel');
+    delete $descriptor->{presentation}{similarity_logging}{channel_roles}{unknown};
+    $descriptor->{presentation}{similarity_logging}{source_label} = "Unsafe\nlabel";
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/similarity.*label/i,
+        'similarity presentation cannot inject log lines');
+}
+
+{
+    my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
     $descriptor->{native_spi}{host_budget_ms} = 12000;
     is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '',
         'provider budget hint is accepted by Better Call Bliss discovery');
