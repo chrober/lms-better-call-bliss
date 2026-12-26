@@ -82,6 +82,17 @@ require 'BetterCallBliss/GuidanceProviderDiscovery.pm';
 
 {
     my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
+    $descriptor->{presentation} = {listening_history_logging=>{
+        channels=>{playcount=>'playcount'}, controls=>{playcount_influence=>'playcount_influence'},
+        families=>{custom_counts=>'listening_playcount'},
+    }};
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '', 'generic listening-history roles are accepted');
+    $descriptor->{presentation}{listening_history_logging}{channels}{playcount} = 'undeclared';
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/history.*channel/i,
+        'history presentation cannot reference an undeclared channel');
+}
+{
+    my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
     $descriptor->{presentation} = {similarity_logging=>{source_label=>'Example', compact_label=>'example',
         channel_roles=>{playcount=>'artist'}}};
     is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '',
