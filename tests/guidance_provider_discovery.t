@@ -82,6 +82,16 @@ require 'BetterCallBliss/GuidanceProviderDiscovery.pm';
 
 {
     my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
+    $descriptor->{native_spi}{host_budget_ms} = 12000;
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '',
+        'provider budget hint is accepted by Better Call Bliss discovery');
+    $descriptor->{native_spi}{host_budget_ms} = 'invalid';
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/host.*budget/i,
+        'invalid provider budget hint is rejected');
+}
+
+{
+    my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
     $descriptor->{presentation} = {channel_labels=>{playcount=>'THIRD_PARTY_PLAYCOUNT'},
         explanations=>{'count.observed'=>'THIRD_PARTY_OBSERVED'}};
     is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '',
