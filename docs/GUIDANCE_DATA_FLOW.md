@@ -1,8 +1,7 @@
 # Guidance data flow
 
-This document describes the shipped, end-to-end information flow for a Better
-Call Bliss optimization job that uses the optional Guidance SPI v2 providers.
-It is product documentation, not a migration plan. The related
+This document describes the SPIv3 development branch, not the released
+SPIv2 packages. The related
 [`bliss-playlist-guidance-spi`](https://github.com/chrober/bliss-playlist-guidance-spi)
 contract is host-neutral: Better Call Bliss currently uses it through
 [`bliss-playlist-optimizer`](https://github.com/chrober/bliss-playlist-optimizer),
@@ -24,7 +23,7 @@ flowchart TB
     LAB["Optional BlissMixerLab<br/>learned matrix and blend"] -.-> B
     LMS["Lyrion catalog, selected virtual library,<br/>queue or playlist"] --> B
     GP["Optional enabled Lyrion<br/>guidance-provider plugins"] -.-> B
-    LM["Optional LastMix<br/>anonymous Last.fm lookups"] -.-> GP
+    LM["Optional LastMix<br/>Last.fm lookups"] -.-> GP
     API["Optional Last.fm API key<br/>direct prepare path"] -.-> GP
 
     B --> I["Frozen request artifacts<br/>• bliss.db identity<br/>• candidate inventory<br/>• candidate identities<br/>• provider-acquired evidence"]
@@ -33,8 +32,9 @@ flowchart TB
     R --> O
 
     O --> C["bliss-mixer-core<br/>Bliss distance / Adaptive matrix"]
-    O <-->|"bliss-guidance-jsonl-v2<br/>bounded JSONL batches"| L["bliss-guidance-lastfm"]
-    O <-->|"bliss-guidance-jsonl-v2<br/>bounded JSONL batches"| P["bliss-guidance-library-signals"]
+    O <-->|"bliss-guidance-jsonl-v3<br/>bounded JSONL batches"| L["bliss-guidance-lastfm"]
+    O <-->|"bliss-guidance-jsonl-v3<br/>bounded JSONL batches"| P["bliss-guidance-library-signals"]
+    O <-->|"same contract"| G["ListenBrainz or another compatible provider"]
     DB[("Lyrion persist.db<br/>read-only snapshot")] --> P
 
     O --> A["Result, progress and guidance provenance"]
@@ -63,7 +63,7 @@ job. The resulting request is immutable for the optimizer process lifetime.
 | --- | --- | --- | --- |
 | Strategy, Static weights, Adaptive context, repeat windows and genre policy | BlissMixer current settings, with Better Call Bliss job overrides | Better Call Bliss, then optimizer | Shapes the acoustic matrix, hard repeat checks, and the frozen eligible candidate library. |
 | Learned matrix and blend | Optional BlissMixerLab | Better Call Bliss, then optimizer | Supplies an optional matrix artifact and learned blend for Adaptive scoring. Its absence uses the documented Bliss fallback. |
-| Last.fm acquisition source, similar-track influence and similar-artist strategy/level | Last.fm provider defaults, then optional Better Call Bliss host/job overrides | Better Call Bliss policy resolver, then optimizer guidance policy | The host may override LastMix versus API Key for its own jobs, while the provider alone owns the API key. Similar-track is a bounded `lastfm_track` influence. Similar-artist is either a bounded influence or a `target_percent` policy, according to the provider's declared capability. Zero disables its channel. |
+| Similar-track influence and similar-artist strategy/level | Provider defaults, then optional Better Call Bliss host/job overrides | Better Call Bliss policy resolver, then optimizer guidance policy | The provider owns its acquisition settings and credentials. Similar-track influence is bounded. Similar-artist guidance can use bounded influence or a target percentage when declared. Zero disables the channel. |
 | Local listening and library influences, each from -100 to 100; date saturation horizons | Library Signals settings are the provider defaults. Better Call Bliss keeps the provider disabled by default, then offers sparse host and per-job overrides after it is enabled. | Better Call Bliss policy resolver, then the provider factory and optimizer guidance policy | Non-zero values become signed track, album and artist play-count/last-played weights and/or `library_age` weight. Better Call Bliss freezes `as_of_unix_seconds`; the provider factory owns trusted read-only database and binary resolution and receives the effective horizons. All zero channels leave the native provider unstarted. |
 | Candidate library | Active Lyrion virtual library, source exclusions, LMS membership, and captured genre policy | Better Call Bliss, then optimizer | Determines which *generated* tracks are eligible. It is frozen before native search starts. |
 
@@ -127,6 +127,8 @@ sequenceDiagram
         end
     end
     opt Enabled provider has non-zero guidance channels
+        B->>G: Acquire optional artifacts for frozen job, anchors and inventory
+        G-->>B: Private artifact descriptors and optional lease
         B->>G: Build native config from resolved policy plus trusted artifacts
         G-->>B: Program, read-only resources, options and timeout
     end
@@ -139,10 +141,18 @@ sequenceDiagram
     end
 ```
 
-### Last.fm acquisition is provider-owned before the optimizer starts
+### Provider preparation
 
-The separately installed Last.fm provider supplies the default source choice,
-while an enabled host may save its own source override. The provider alone owns
+Better Call Bliss resolves active channels once. Each generic acquisition
+receives the job ID, source anchors followed by history, selected policies
+and a file-backed candidate identity descriptor. The provider factory gets
+independent copies and only its own acquired artifacts. A failed or timed-out
+acquisition skips that provider without blocking the remaining providers.
+The existing semantic-evidence path is not acquired twice.
+
+### Last.fm acquisition
+
+The separately installed Last.fm provider owns the source choice and
 the credential. In **LastMix** mode it asks LastMix for bounded similar-track and
 similar-artist observations for the relevant source tracks and artists. Better
 Call Bliss resolves returned artist, title, and available MBID data against the
@@ -163,15 +173,15 @@ optimizer does not advertise this isolation capability, Better Call Bliss does
 not pass provider credentials. In LastMix
 mode a remote, unresolved, stale, or non-LMS track is not a native candidate.
 Missing network access, rate limiting, or provider failure leaves the evidence
-partial or absent and the job continues with Bliss alone.
+partial or absent and the job continues with Bliss and any other active guidance.
 
 ## Phase 2: the optimizer starts providers through the host-neutral SPI
 
 The request contains factory-built trusted executable paths, timeouts, immutable
 artifact descriptors, read-only resources, and the policy weights. The optimizer
 starts only configured providers. It first checks each provider's `describe` manifest
-for SPI version `2`, the host-neutral protocol name
-`bliss-guidance-jsonl-v2`, its expected provider ID, and supported channels.
+for SPI version `3`, the host-neutral protocol name
+`bliss-guidance-jsonl-v3`, its expected provider ID, and supported channels.
 
 ```mermaid
 sequenceDiagram
@@ -195,20 +205,21 @@ sequenceDiagram
     LS->>LS: Verify hash and SQLite schema
     LS->>DB: Begin one read-only SQLite snapshot
     LS->>DB: Stream eligible URL MD5s in batches of at most 900
-    LS->>LS: Retain compact distributions for all three channels
+    LS->>LS: Retain compact distributions for enabled channels
     LS-->>O: prepared diagnostics
 ```
 
 Provider failure is advisory. A bad manifest, timeout, malformed JSONL response,
 artifact hash mismatch, unavailable Last.fm data, or SQLite problem disables
 only the affected provider for that job. The optimizer records the diagnostic
-and continues with Bliss-only search.
+and continues with Bliss and any remaining healthy guidance.
 
 ### What each provider collects and retains
 
 | Provider | Data acquisition | `prepare` work | `score` work |
 | --- | --- | --- | --- |
-| `bliss-guidance-lastfm` | Its Lyrion provider supplies the source default and keeps the API key private; the host may save a source override. LastMix mode returns raw observations to Better Call Bliss for local resolution; API Key mode gives the native provider a launch-only key plus provider-owned graph policy and paths. | Verifies and indexes resolved Last.fm relations or reads/acquires the required anchor relations through its SQLite graph. It maps host track anchors to Last.fm artist source IDs from artist MBIDs, with a normalized-name fallback only when needed. | Expands global and edge track context through that prepared mapping, reads only the bounded candidate batch, and emits positive `lastfm_track` and/or `lastfm_artist` signals where evidence exists. No score request performs network I/O. |
+| `bliss-guidance-lastfm` | Its Lyrion provider owns the source and key. LastMix supplies raw observations for local resolution; API Key uses a private launch environment. | Indexes resolved relations or obtains anchor relations through the provider's SQLite graph. | Scores bounded candidate batches with prepared track and artist relations. |
+| `bliss-guidance-listenbrainz` | Its Lyrion provider supplies graph and lookup options. | Uses recording and artist MBIDs to obtain available relations for the anchors. | Scores matching candidates from prepared relations. Missing identities are not positive matches. |
 | `bliss-guidance-library-signals` | Its separately installed Lyrion provider owns defaults, including the listening-history source, while Better Call Bliss may persist a host-specific override exposed from the provider descriptor. The provider resolves its binary and trusted read-only `persist.db` and, when aggregate guidance is enabled, catalog resources. Better Call Bliss does not build a full-library signal JSON file. | Opens a read-only SQLite snapshot and prepares track distributions and enabled album/artist groups using frozen candidate identities. Exact Bliss-credit grouping also needs trusted Bliss and identity inputs. | Looks up bounded candidate identities in the same snapshot and emits available normalized track and aggregate signals. Missing values remain neutral. |
 
 Track play-count distributions use the frozen eligible candidate population;
@@ -303,8 +314,11 @@ stderr, and best-effort progress to the job-local sidecar. Its result contains
 the selected route, acoustic quality information, provider preparation and
 score diagnostics, an aggregate guidance-signal count, and stable opaque
 candidate identities. It does not return the providers' raw evidence artifacts.
-The provider sessions are then closed; the local-library-signals provider
-releases its SQLite snapshot and bounded cache.
+Before returning the result, the optimizer closes provider sessions and
+reports reader lifecycle. Better Call Bliss checks successful completion,
+job ID, request SHA-256 and one matching reader per lease. Only `reaped` or
+`not_started` permits release. Missing, ambiguous or unconfirmed evidence
+retains the resource, even across a restart.
 
 ```mermaid
 sequenceDiagram
@@ -337,7 +351,7 @@ changed library state.
 
 ## Current boundary and `bliss-mixer` reuse
 
-The protocol is deliberately named `bliss-guidance-jsonl-v2`, not after the
+The protocol is deliberately named `bliss-guidance-jsonl-v3`, not after the
 playlist optimizer. Its reusable division of responsibility is:
 
 | Component | Current responsibility | `bliss-mixer` status |
@@ -358,7 +372,7 @@ into a substitute for acoustic evidence.
   inventory, cache, and persistence safeguards.
 - [Playlist modes and options](../ALGORITHMS.md): what each workflow does and
   how it chooses candidates.
-- [Guidance SPI v2](https://github.com/chrober/bliss-playlist-guidance-spi/blob/main/SPI.md): normative JSONL protocol and schemas.
+- [Guidance SPI v3](https://github.com/chrober/bliss-playlist-guidance-spi/blob/feature/guidance-spi-v3/SPI_V3.md): JSONL protocol and schemas on the development branch.
 - [Last.fm Lyrion provider](https://github.com/chrober/lms-guidance-lastfm):
   settings, LastMix/API Key source defaults, credential ownership, discovery, and trusted native
   configuration.
