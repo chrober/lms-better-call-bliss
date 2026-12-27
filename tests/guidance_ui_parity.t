@@ -7,7 +7,7 @@ use Test::More;
 my $root = "$FindBin::Bin/..";
 my %canonical = (
     'BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm'
-        => '3aa35f5e649e9004441dab0253305631a26059a961e01d4becb55bf1eb334a0a',
+        => '6f8de1aacdc8a00c87d580eac3373ab5ea771a485f088ba69d6f2474f7b6f464',
     'BetterCallBliss/Plugins/BlissGuidance/SettingsModel.pm'
         => '0f9718d4325a071fb9b9480b04d4f23885994136b3209ae5318c73f4514f224b',
     'BetterCallBliss/Plugins/BlissGuidance/Policy.pm'

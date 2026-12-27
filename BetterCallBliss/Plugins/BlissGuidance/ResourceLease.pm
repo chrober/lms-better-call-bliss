@@ -51,7 +51,7 @@ sub bind_optimizer {
 }
 
 # Only a complete, trusted optimizer result bound at acquisition can prove a
-# reader has exited. A failed launch, timeout or partial result is not proof.
+# reader has exited or was never started. A timeout or partial result is not proof.
 sub settle_from_optimizer {
     my ($self, $id, $binding, $artifact) = @_;
     return 0 unless defined($id) && exists($self->{pending}{$id})
@@ -73,8 +73,8 @@ sub settle_from_optimizer {
         && !ref($_->{provider_id}) && $_->{provider_id} eq $binding->{provider_id} }
         @{$artifact->{guidance_reader_lifecycle}};
     return 0 unless @matching == 1 && defined($matching[0]{state})
-        && !ref($matching[0]{state}) && $matching[0]{state} eq 'reaped';
-    return $self->settle($id, 'reaped');
+        && !ref($matching[0]{state}) && $matching[0]{state} =~ /\A(?:reaped|not_started)\z/;
+    return $self->settle($id, $matching[0]{state});
 }
 
 sub settle {

@@ -42,6 +42,8 @@ BEGIN {
 }
 require './BetterCallBliss/Jobs.pm';
 require './BetterCallBliss/RequestBuilder.pm';
+require './BetterCallBliss/GuidancePreparation.pm';
+$INC{'Plugins/BetterCallBliss/GuidancePreparation.pm'} = __FILE__;
 require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
 $INC{'Plugins/BlissGuidance/ResourceLease.pm'} = __FILE__;
 require './BetterCallBliss/GuidanceLeaseCoordinator.pm';
@@ -126,6 +128,19 @@ my $prepared_built = {request=>{job_id=>'preview-test',selection=>{guidance_as_o
     capability=>{discovered_guidance_providers=>[{provider_id=>'test',available=>1,
         descriptor=>{native_spi=>{provider_id=>'native'},controls=>[{key=>'strength',guidance_channel=>'rating'}]}}]}};
 my $prepared_registry = Plugins::BlissGuidance::ResourceLease->new;
+{
+    no warnings 'once';
+    local *Slim::Utils::Timers::setTimer = sub {};
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::acquire_artifacts = sub {
+        my ($provider,$effective,$context,$done) = @_;
+        is($context->{job_id},'preview-test','preparation receives frozen optimizer job ID');
+        is($context->{selected_channels}[0]{channel},'rating','only an active provider channel is acquired');
+        $done->({available=>1, artifacts=>[{kind=>'opaque',path=>'/private/artifact',sha256=>'a' x 64}]});
+    };
+    my $called;
+    Plugins::BetterCallBliss::Jobs::_acquire_guidance_plan($prepared_built, sub {1}, sub { $called++ });
+    is($called,1,'generic acquisition resumes the job exactly once');
+}
 my $saved_flag;
 my $released = 0;
 {
@@ -139,6 +154,7 @@ my $released = 0;
     local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { $saved_flag=$_[0]{_guidance_unconfirmed_readers}; return 1 };
     local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub {
         my ($provider,$effective,$context)=@_;
+        is($context->{provider_artifacts}[0]{path},'/private/artifact','factory receives acquired artifacts from its own job');
         $context->{register_resource_lease_v1}->({durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$released++}});
         return {id=>'native',spi_version=>3,program=>'/trusted/provider',options=>{},
             resources=>[],resources_v3=>[$resource],artifacts=>[]};

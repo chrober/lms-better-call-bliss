@@ -343,16 +343,42 @@ sub _track_bundle {
     return (\@source_tracks, \%labels, \%original_positions, \%track_urls);
 }
 
-sub configure_guidance_addons {
+sub provider_job_context {
+    my ($request, $artifacts, $policies) = @_;
+    # The optimizer prepares source anchors first, then history. Its changing
+    # acoustic shortlists are not known here; use the frozen inventory on disk.
+    my @anchors;
+    for my $track (@{$request->{source_tracks} || []}, @{$request->{history_tracks} || []}) {
+        push @anchors, {
+            anchor_id => $track->{id}, candidate_id => $track->{id},
+            (map { exists $track->{$_} ? ($_ => $track->{$_}) : () }
+                qw(database_file title artist album recording_mbid)),
+            artist_mbids => [@{$track->{artist_mbids} || []}],
+        };
+    }
+    return {
+        job_id => $request->{job_id}, anchors => \@anchors,
+        selected_channels => [map { +{
+            channel => $_->{channel}, weight => $_->{weight},
+            policy => $_->{target_percent} ? 'target_share' : 'bounded_influence',
+            (exists($_->{target_percent}) ? (target_percent => $_->{target_percent}) : ()),
+        } } @$policies],
+        candidate_identity_artifact => {%{$artifacts->{candidate_identities}}},
+        track_identity_snapshot => ref($artifacts->{track_identities}) eq 'HASH'
+            ? $artifacts->{track_identities}->{path} : undef,
+        track_identity_snapshot_sha256 => ref($artifacts->{track_identities}) eq 'HASH'
+            ? $artifacts->{track_identities}->{sha256} : undef,
+    };
+}
+
+sub guidance_plan {
     my ($request, $capability, $artifacts) = @_;
     die 'Optimizer request must be an object'
         unless ref($request) eq 'HASH';
     $capability ||= {};
     $artifacts ||= {};
 
-    my $selection = $request->{selection} ||= {};
-    my @policy;
-    my @addons;
+    my @plan;
 
     my $provider_policies = ref($artifacts->{provider_policies}) eq 'HASH'
         ? $artifacts->{provider_policies} : {};
@@ -419,6 +445,24 @@ sub configure_guidance_addons {
         next unless ref($artifacts->{candidate_identities}) eq 'HASH'
             && $artifacts->{candidate_identities}->{path}
             && $artifacts->{candidate_identities}->{sha256};
+        push @plan, {provider=>$provider, effective=>$resolved->{effective}, policies=>\@provider_policy};
+    }
+    return \@plan;
+}
+
+sub configure_guidance_addons {
+    my ($request, $capability, $artifacts) = @_;
+    $artifacts ||= {};
+    my $plan = $artifacts->{guidance_plan} || guidance_plan($request, $capability, $artifacts);
+    my $selection = $request->{selection} ||= {};
+    my (@policy, @addons);
+    for my $item (@$plan) {
+        next if $item->{unavailable};
+        my $provider = $item->{provider};
+        my $provider_id = $provider->{provider_id};
+        my @provider_policy = @{$item->{policies}};
+        my $acquired = $item->{acquired} || {};
+        my $artifact_lease = $acquired->{provider_artifact_lease_v1};
         my $registry = $artifacts->{guidance_lease_registry};
         $registry = undef unless blessed($registry)
             && $registry->can('hold') && $registry->can('matches')
@@ -429,18 +473,15 @@ sub configure_guidance_addons {
                 && ref($artifacts->{provider_artifacts}->{$provider_id}) eq 'HASH'
                     ? $artifacts->{provider_artifacts}->{$provider_id} : {};
             Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config(
-                $provider, $resolved->{effective}, {
-                    candidate_identity_artifact => $artifacts->{candidate_identities},
-                    track_identity_snapshot => ref($artifacts->{track_identities}) eq 'HASH'
-                        ? $artifacts->{track_identities}->{path} : undef,
-                    track_identity_snapshot_sha256 => ref($artifacts->{track_identities}) eq 'HASH'
-                        ? $artifacts->{track_identities}->{sha256} : undef,
+                $provider, {%{$item->{effective}}}, {
+                    %$provider_artifacts,
+                    %$acquired,
+                    %{provider_job_context($request, $artifacts, \@provider_policy)},
                     bounded_signal_families_v1 => $capability->{bounded_signal_families_v1} ? 1 : 0,
                     as_of_unix_seconds => _json_integer(
                         $selection->{guidance_as_of_unix_seconds},
                         'guidance_as_of_unix_seconds',
                     ),
-                    %$provider_artifacts,
                     ($registry ? (register_resource_lease_v1 => sub {
                         die 'duplicate resource lease registration' if $registration_called++;
                         $registered_lease = shift;
@@ -449,7 +490,9 @@ sub configure_guidance_addons {
                 },
             );
         };
-        if (!$config || $@) {
+        if (!$config || $@ || ($artifact_lease && !$registered_lease)) {
+            Plugins::BetterCallBliss::GuidancePreparation::release_unused(
+                $artifact_lease, sub { $log->warn(@_) }) if $artifact_lease;
             push @{$artifacts->{guidance_provider_diagnostics}}, {
                 provider_id => $provider_id,
                 state => 'neutral_failure',
@@ -473,6 +516,8 @@ sub configure_guidance_addons {
                 push @addons, $config;
                 next;
             }
+            Plugins::BetterCallBliss::GuidancePreparation::release_unused(
+                $artifact_lease, sub { $log->warn(@_) }) if $artifact_lease;
             push @{$artifacts->{guidance_provider_diagnostics}}, {
                 provider_id => $provider_id,
                 state => 'neutral_failure',

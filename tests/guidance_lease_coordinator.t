@@ -82,11 +82,11 @@ is($released,1,'rejected bindings do not release or misattribute the resource');
     my $multi_result = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',
         job_id=>'preview-multi',request_sha256=>sha256_hex($multi_json),
         guidance_reader_lifecycle=>[
-            {provider_id=>'provider-a',state=>'reaped'},
+            {provider_id=>'provider-a',state=>'not_started'},
             {provider_id=>'provider-b',state=>'unconfirmed'},
         ]};
     ok(!$multi->settle($multi_path,$multi_result), 'partial proof does not settle the whole job');
-    is($released_a,1,'confirmed reader releases only its own resource');
+    is($released_a,1,'confirmed absence of a reader releases only its own resource');
     is($released_b,0,'unconfirmed reader retains its resource');
     $multi_result->{guidance_reader_lifecycle}[1]{state} = 'reaped';
     ok($multi->settle($multi_path,$multi_result), 'later proof settles the remaining lease');

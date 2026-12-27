@@ -697,6 +697,38 @@ sub _background_parallel_workers {
     return $background_parallel_workers;
 }
 
+sub _acquire_guidance_plan {
+    my ($built, $current, $finish) = @_;
+    my $request = $built->{request};
+    my $artifacts = {
+        candidate_identities => $request->{artifacts}{candidate_identities},
+        track_identities => $request->{artifacts}{track_identities},
+        provider_policies => $built->{options}{guidance_provider_policies},
+    };
+    my $plan = Plugins::BetterCallBliss::RequestBuilder::guidance_plan(
+        $request, $built->{capability}, $artifacts);
+    $built->{guidance_plan} = $plan;
+    # A legacy semantic bundle has already been acquired and matched against
+    # the full candidate inventory. Never run its provider twice.
+    my @pending = grep {
+        $_->{provider}{provider_id} ne ($built->{prepared_semantic_provider} || '')
+    } @$plan;
+    return $finish->() unless @pending;
+    require Plugins::BetterCallBliss::GuidancePreparation;
+    Plugins::BetterCallBliss::GuidancePreparation::acquire(
+        \@pending,
+        context => sub {
+            Plugins::BetterCallBliss::RequestBuilder::provider_job_context(
+                $request, $artifacts, $_[0]{policies});
+        },
+        acquire => \&Plugins::BetterCallBliss::GuidanceProviderDiscovery::acquire_artifacts,
+        timer => sub { Slim::Utils::Timers::setTimer(undef, time() + $_[0] / 1000, $_[1]) },
+        warn => sub { $log->warn($_[0]) },
+        current => $current,
+        finish => $finish,
+    );
+}
+
 sub _prepare_guidance_request {
     my ($job, $built, $semantic_bundle, $registry) = @_;
     _write_json($job->{semantic_path}, $semantic_bundle);
@@ -705,6 +737,7 @@ sub _prepare_guidance_request {
         candidate_identities => $built->{request}->{artifacts}->{candidate_identities},
         track_identities => $built->{request}->{artifacts}->{track_identities},
         provider_policies => $built->{options}->{guidance_provider_policies},
+        guidance_plan => $built->{guidance_plan},
         provider_artifacts => {
             lastfm => {
                 lastfm_relations_artifact => {
@@ -912,18 +945,32 @@ sub _resolve_guidance_and_launch {
                 return;
             }
             $current->{candidate_guidance} = $guidance_stats;
-            my $launch_ok = eval {
-                Plugins::BetterCallBliss::ScanJobBinding::validate_scan_state(
-                    $current, eval { Slim::Music::Import->stillScanning() } || 0,
-                    eval { Slim::Music::Import->lastScanTime() });
-                _launch_optimizer($current, $built, $resolved_bundle);
-                1;
+            my $is_current = sub {
+                return $jobs{$job_id} && $jobs{$job_id} == $current && ($current->{state} || '') eq 'running';
             };
-            unless ($launch_ok) {
-                my $error = $@ || 'Could not prepare optimizer request';
-                _fail_deferred_route_job($job_id, $error,
-                    $error =~ /^LIBRARY_SCAN_STARTED:/ ? 'LIBRARY_SCAN_STARTED' : 'OPTIMIZER_LAUNCH_FAILED');
-            }
+            _history_busy_begin($current);
+            my $finished;
+            my $finish = sub {
+                my $preparation_error = shift;
+                return if $finished++;
+                _history_busy_end($current);
+                return unless $is_current->();
+                my $launch_ok = eval {
+                    die $preparation_error if $preparation_error;
+                    Plugins::BetterCallBliss::ScanJobBinding::validate_scan_state(
+                        $current, eval { Slim::Music::Import->stillScanning() } || 0,
+                        eval { Slim::Music::Import->lastScanTime() });
+                    _launch_optimizer($current, $built, $resolved_bundle);
+                    1;
+                };
+                unless ($launch_ok) {
+                    my $error = $@ || 'Could not prepare optimizer request';
+                    _fail_deferred_route_job($job_id, $error,
+                        $error =~ /^LIBRARY_SCAN_STARTED:/ ? 'LIBRARY_SCAN_STARTED' : 'OPTIMIZER_LAUNCH_FAILED');
+                }
+            };
+            eval { _acquire_guidance_plan($built, $is_current, $finish); 1 }
+                or $finish->($@ || 'Could not prepare guidance');
         },
     );
 }
@@ -1530,6 +1577,7 @@ sub _start_preview_from_built {
     };
     my $prepare_ok = eval {
         if ($lastfm_applies) {
+            $built->{prepared_semantic_provider} = $lastfm_provider->{provider_id};
             Plugins::BetterCallBliss::GuidanceProviderDiscovery::acquire_artifacts(
                 $lastfm_provider, $lastfm_policy, {
                     source_tracks => $lastfm_source_tracks,

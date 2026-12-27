@@ -29,6 +29,7 @@ require './BetterCallBliss/RequestBuilder.pm';
 my $resource = {kind=>'features', path=>'/trusted/snapshot', access=>'read_only',
     consistency=>{kind=>'snapshot',generation=>'sha256:example'}};
 my $registered;
+my $factory_context;
 my $release_count = 0;
 my $mismatch = 0;
 my $duplicate = 0;
@@ -39,6 +40,7 @@ my $artifact = {kind=>'fixture-evidence-v1', path=>'/trusted/evidence', sha256=>
     no warnings 'once';
     *Plugins::BetterCallBliss::GuidanceProviderDiscovery::native_spi_config = sub {
         my ($provider, $effective, $context) = @_;
+        $factory_context = $context;
         $registered = $context->{register_resource_lease_v1};
         my $resources = $artifact_only ? [] : [$mismatch ? {%$resource, path=>'/other'} : $resource];
         my $artifacts = $artifact_only ? [$artifact] : [];
@@ -66,7 +68,20 @@ my $registry = Plugins::BlissGuidance::ResourceLease->new;
 my $inputs = artifacts();
 $inputs->{guidance_lease_registry} = $registry;
 my $leased = request();
+$leased->{source_tracks} = [{id=>'song',artist_mbids=>['artist'],title=>'Track'}];
+$leased->{history_tracks} = [{id=>'previous',artist_mbids=>[]}];
 Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($leased, $capability, $inputs);
+is($factory_context->{job_id}, 'preview-test', 'factory receives the exact optimizer job ID');
+is_deeply([map {$_->{anchor_id}} @{$factory_context->{anchors} || []}], ['song','previous'],
+    'factory receives the optimizer anchor IDs in source then history order');
+is_deeply($factory_context->{selected_channels},[{channel=>'rating', policy=>'bounded_influence',weight=>0.5}],
+    'factory receives only the selected native channel and normalized policy');
+$factory_context->{anchors}[0]{artist_mbids}[0] = 'changed';
+$factory_context->{candidate_identity_artifact}{path} = '/other';
+$factory_context->{selected_channels}[0]{weight} = 1;
+is($leased->{source_tracks}[0]{artist_mbids}[0],'artist','factory does not share mutable anchor metadata');
+is($inputs->{candidate_identities}{path},'/private/candidates','factory cannot change the approved candidate snapshot');
+is($leased->{guidance_policy}[0]{weight},0.5,'factory cannot change the selected weight');
 is(scalar @{$leased->{guidance_addons}}, 1, 'a matching durable lease admits the immutable provider');
 is(scalar @{$inputs->{guidance_lease_records} || []}, 1, 'lease is retained for the job lifecycle');
 my $record = $inputs->{guidance_lease_records}[0] || {};
