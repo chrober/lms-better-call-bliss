@@ -370,16 +370,33 @@ sub configure_guidance_addons {
             next unless ref($control) eq 'HASH' && $control->{guidance_channel};
             my $value = $resolved->{effective}->{$control->{key}};
             next unless defined $value && $value =~ /^-?\d+$/ && $value;
+            my $policy_kind = $control->{guidance_policy} || 'bounded_influence';
+            unless ($policy_kind eq 'bounded_influence' || $policy_kind eq 'target_share_or_bounded') {
+                push @{$artifacts->{guidance_provider_diagnostics}}, {
+                    provider_id => $provider_id,
+                    state => 'unsupported',
+                    message => 'unsupported guidance policy for channel ' . $control->{guidance_channel},
+                };
+                $log->warn("Guidance provider $provider_id: unsupported policy for channel $control->{guidance_channel}");
+                next;
+            }
             my %entry = (
                 provider_id => $native->{provider_id},
                 channel => $control->{guidance_channel},
                 weight => int($value) / 100,
             );
-            if (($control->{guidance_policy} || '') eq 'target_share_or_bounded') {
+            if ($policy_kind eq 'target_share_or_bounded') {
                 my $mode_key = $control->{guidance_mode_key} || '';
                 my $mode = $resolved->{effective}->{$mode_key} || 'target_share';
-                die "guidance provider $provider_id has an invalid $mode_key"
-                    unless $mode =~ /^(?:target_share|bounded_influence)$/;
+                unless (!ref($mode) && $mode =~ /^(?:target_share|bounded_influence)$/) {
+                    push @{$artifacts->{guidance_provider_diagnostics}}, {
+                        provider_id => $provider_id,
+                        state => 'unsupported',
+                        message => 'unsupported guidance mode for channel ' . $control->{guidance_channel},
+                    };
+                    $log->warn("Guidance provider $provider_id: unsupported mode for channel $control->{guidance_channel}");
+                    next;
+                }
                 if ($mode eq 'target_share') {
                     $entry{weight} = 1;
                     $entry{target_percent} = int($value);
