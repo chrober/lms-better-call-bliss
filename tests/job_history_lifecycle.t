@@ -135,6 +135,17 @@ ok(Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment('{"pr
         ok(!exists($ENV{SHARED_KEY}) && !exists($ENV{BLISS_GUIDANCE_PROVIDER_ENV_V1}),
             'an older optimizer inherits neither provider keys nor a stale private envelope');
     });
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::process_environment = sub {
+        my $provider = shift;
+        return $provider->{provider_id} eq 'first'
+            ? {FIRST_ONLY=>'one'} : {SECOND_ONLY=>('x' x 17000)};
+    };
+    my ($bounded_environment, $bounded_remove) = Plugins::BetterCallBliss::Jobs::_guidance_process_environment($built, 1);
+    my $bounded = eval { JSON::XS->new->decode($bounded_environment->{BLISS_GUIDANCE_PROVIDER_ENV_V1}) };
+    is_deeply($bounded, {'native-first'=>{FIRST_ONLY=>'one'}},
+        'an oversized provider environment does not disable another provider');
+    is_deeply([sort @$bounded_remove], [qw(FIRST_ONLY SECOND_ONLY)],
+        'rejected provider keys are still removed from the inherited environment');
 }
 
 $HistoryTestPrefs::cache = tempdir(CLEANUP => 1);
