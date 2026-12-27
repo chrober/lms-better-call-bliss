@@ -48,7 +48,7 @@ my $artifact = {kind=>'fixture-evidence-v1', path=>'/trusted/evidence', sha256=>
             resources=>$resources, artifacts=>$artifacts}) if $registered;
         $registered->({}) if $registered && $duplicate;
         return {id=>'third-party-native', spi_version=>3, program=>'/trusted/provider',
-            options=>{}, artifacts=>$artifacts, resources=>[], resources_v3=>$artifact_only ? [] : [$resource]};
+            options=>{}, artifacts=>$artifacts, resources=>[], ($artifact_only ? () : (resources_v3=>[$resource]))};
     };
 }
 my $capability = {discovered_guidance_providers=>[{provider_id=>'third-party',available=>1,
@@ -97,6 +97,8 @@ my $artifact_request = request();
 Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($artifact_request, $capability, $artifact_inputs);
 is(scalar @{$artifact_inputs->{guidance_lease_records} || []}, 1, 'an artifact-only lease is retained for the optimizer lifecycle');
 my $artifact_record = $artifact_inputs->{guidance_lease_records}[0] || {};
+is_deeply($artifact_request->{guidance_addons}[0]{resources_v3},[],
+    'artifact-only v3 factory can omit the empty resource list and still bind the lease');
 ok($artifact_registry->matches($artifact_record->{lease_id}, [], [$artifact]), 'artifact-only lease binds the exact artifact');
 $artifact_only = 0;
 

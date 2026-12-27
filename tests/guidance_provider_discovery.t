@@ -226,6 +226,12 @@ is(scalar @{$duplicate->{providers}}, 2, 'both duplicate declarations are report
 ok(!$_->{available}, 'duplicate provider IDs are rejected deterministically')
     for @{$duplicate->{providers}};
 
+@Slim::Utils::PluginManager::enabled = ('Plugins::GuidanceGood::Plugin','Plugins::GuidanceEnvironment::Plugin');
+my $collision = Plugins::BetterCallBliss::GuidanceProviderDiscovery::discover();
+is(scalar @{$collision->{providers}},2,'different plugin IDs can still collide in native transport');
+ok(!$_->{available} && $_->{diagnostic} =~ /duplicate native provider ID/,
+    'ambiguous native IDs cannot share private environments or log routing') for @{$collision->{providers}};
+
 @Slim::Utils::PluginManager::enabled = ('Plugins::GuidanceEnvironment::Plugin');
 my $with_environment = Plugins::BetterCallBliss::GuidanceProviderDiscovery::discover();
 my $environment_provider = $with_environment->{providers}->[0];

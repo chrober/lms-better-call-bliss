@@ -503,11 +503,16 @@ sub configure_guidance_addons {
         if ($registered_lease || grep { ref($_) eq 'HASH' && ref($_->{consistency}) eq 'HASH'
                 && ($_->{consistency}{kind} || '') =~ /^(?:snapshot|generation_guard)$/ }
                 @{ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : []}) {
+            # Bind the same explicit list after serialization for artifact-only leases.
+            $config->{resources_v3} = [] if !exists($config->{resources_v3})
+                && ($config->{spi_version} || 0) == 3
+                && ref($config->{resources}) eq 'ARRAY' && !@{$config->{resources}};
             my $lease_id = 'bcb-' . ++$guidance_lease_serial;
             my $held = $registry && ref($config->{artifacts}) eq 'ARRAY'
+                && ref($config->{resources_v3}) eq 'ARRAY'
                 && defined($config->{id}) && !ref($config->{id}) && length($config->{id})
                 && eval { $registry->hold($lease_id, $registered_lease,
-                    ref($config->{resources_v3}) eq 'ARRAY' ? $config->{resources_v3} : [], $config->{artifacts}) };
+                    $config->{resources_v3}, $config->{artifacts}) };
             if ($held) {
                 push @{$artifacts->{guidance_lease_records}}, {
                     lease_id => $lease_id, provider_id => $config->{id},
