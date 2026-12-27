@@ -369,9 +369,10 @@ sub configure_guidance_addons {
         for my $control (@{$descriptor->{controls} || []}) {
             next unless ref($control) eq 'HASH' && $control->{guidance_channel};
             my $value = $resolved->{effective}->{$control->{key}};
-            next unless defined $value && $value =~ /^-?\d+$/ && $value;
+            next unless defined $value && !ref($value) && $value =~ /^-?\d+$/ && $value;
             my $policy_kind = $control->{guidance_policy} || 'bounded_influence';
-            unless ($policy_kind eq 'bounded_influence' || $policy_kind eq 'target_share_or_bounded') {
+            unless ($policy_kind eq 'bounded_influence' || $policy_kind eq 'target_share'
+                    || $policy_kind eq 'target_share_or_bounded') {
                 push @{$artifacts->{guidance_provider_diagnostics}}, {
                     provider_id => $provider_id,
                     state => 'unsupported',
@@ -397,10 +398,20 @@ sub configure_guidance_addons {
                     $log->warn("Guidance provider $provider_id: unsupported mode for channel $control->{guidance_channel}");
                     next;
                 }
-                if ($mode eq 'target_share') {
-                    $entry{weight} = 1;
-                    $entry{target_percent} = int($value);
-                }
+                $policy_kind = $mode;
+            }
+            if ($policy_kind eq 'target_share') {
+                $entry{weight} = 1;
+                $entry{target_percent} = int($value);
+            }
+            if ($value > 100 || $value < ($policy_kind eq 'target_share' ? 0 : -100)) {
+                push @{$artifacts->{guidance_provider_diagnostics}}, {
+                    provider_id => $provider_id,
+                    state => 'unsupported',
+                    message => 'guidance value out of range for channel ' . $control->{guidance_channel},
+                };
+                $log->warn("Guidance provider $provider_id: value out of range for channel $control->{guidance_channel}");
+                next;
             }
             push @provider_policy, \%entry;
         }

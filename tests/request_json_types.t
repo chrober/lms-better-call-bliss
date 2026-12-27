@@ -393,21 +393,26 @@ $built->{capability}->{bounded_signal_families_v1} = 1;
     my $request = {selection=>{guidance_as_of_unix_seconds=>1790208000}};
     my $artifacts = {candidate_identities=>{path=>'/private/candidates',sha256=>'b' x 64},
         provider_policies=>{'third-party'=>{valid=>1,enabled=>1,effective=>{
-            bad=>60, good=>40, bad_mode_level=>25, mode=>'future_mode'}}}};
+            bad=>60, good=>40, bad_mode_level=>25, mode=>'future_mode', share=>50, out_of_range=>101}}}};
     Plugins::BetterCallBliss::RequestBuilder::configure_guidance_addons($request, {
         discovered_guidance_providers=>[{provider_id=>'third-party',available=>1,descriptor=>{
             native_spi=>{provider_id=>'third-party-native'}, controls=>[
                 {key=>'bad',guidance_channel=>'future_channel',guidance_policy=>'future_policy'},
                 {key=>'bad_mode_level',guidance_channel=>'artist',guidance_policy=>'target_share_or_bounded',guidance_mode_key=>'mode'},
+                {key=>'share',guidance_channel=>'genre',guidance_policy=>'target_share'},
+                {key=>'out_of_range',guidance_channel=>'bad_rating',guidance_policy=>'bounded_influence'},
                 {key=>'good',guidance_channel=>'rating',guidance_policy=>'bounded_influence'}]}}],
     }, $artifacts);
     is_deeply($request->{guidance_policy}, [
+        {provider_id=>'third-party-native',channel=>'genre',weight=>1,target_percent=>50},
         {provider_id=>'third-party-native',channel=>'rating',weight=>0.4}],
         'unsupported guidance policy is not silently interpreted as bounded influence');
     like($artifacts->{guidance_provider_diagnostics}[0]{message}, qr/unsupported/i,
         'unsupported policy is diagnosed without disabling a supported independent channel');
     like($artifacts->{guidance_provider_diagnostics}[1]{message}, qr/unsupported/i,
         'unsupported policy mode is diagnosed without aborting the job');
+    like($artifacts->{guidance_provider_diagnostics}[2]{message}, qr/range/i,
+        'out-of-range policy values are rejected independently');
     ok(scalar(grep { /third-party: unsupported policy for channel future_channel/ } @TestLog::WARNINGS),
         'unsupported policy is visible in the server log');
     ok(scalar(grep { /third-party: unsupported mode for channel artist/ } @TestLog::WARNINGS),
