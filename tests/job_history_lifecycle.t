@@ -76,6 +76,13 @@ require "$FindBin::Bin/../BetterCallBliss/JobHistory.pm";
 $INC{'Plugins/BetterCallBliss/JobHistory.pm'} = __FILE__;
 require "$FindBin::Bin/../BetterCallBliss/Jobs.pm";
 
+ok(!Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment('{"program":"bliss-playlist-optimizer"}'),
+    'an older optimizer does not claim per-provider environment isolation');
+ok(!Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment('{"program":"bliss-playlist-optimizer","guidance_provider_env_v1":1}'),
+    'numeric metadata cannot impersonate the isolation capability');
+ok(Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment('{"program":"bliss-playlist-optimizer","guidance_provider_env_v1":true}'),
+    'explicit optimizer isolation capability is detected');
+
 {
     no warnings 'redefine';
     local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::process_environment = sub {

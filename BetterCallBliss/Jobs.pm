@@ -10,6 +10,7 @@ use Fcntl qw(:flock);
 use File::Slurp qw(read_file write_file);
 use Scalar::Util qw(blessed);
 use JSON::XS;
+use JSON::PP ();
 use Proc::Background;
 use Time::HiRes qw(time);
 use Slim::Music::Import;
@@ -45,7 +46,7 @@ my $server_prefs = preferences('server');
 my $plugin_prefs = preferences('plugin.bettercallbliss');
 my ($optimizer_binary, $job_root, $library_cache_root,
     $optimizer_supports_progress, $optimizer_supports_trusted_request,
-    $optimizer_supports_v3_reader_lifecycle);
+    $optimizer_supports_v3_reader_lifecycle, $optimizer_supports_provider_env);
 my %jobs;
 my %retention_notices;
 my %pre_start_cancels;
@@ -102,6 +103,7 @@ sub init {
     $optimizer_supports_progress = shift ? 1 : 0;
     $optimizer_supports_trusted_request = shift ? 1 : 0;
     $optimizer_supports_v3_reader_lifecycle = shift ? 1 : 0;
+    $optimizer_supports_provider_env = shift ? 1 : 0;
     my $cache_root = ($server_prefs->get('cachedir') || Slim::Utils::Prefs::dir())
         . '/bettercallbliss';
     $job_root = $cache_root . '/jobs';
@@ -744,7 +746,7 @@ sub _launch_optimizer {
     push @params, '--trusted-request' if $optimizer_supports_trusted_request;
     push @params, '--progress', $job->{progress_path}
         if $optimizer_supports_progress && $job->{progress_path};
-    my $process_environment = _guidance_process_environment($built);
+    my ($process_environment, $private_keys) = _guidance_process_environment($built, $optimizer_supports_provider_env);
 
     my $retie_stderr = !main::ISWINDOWS && tied(*STDERR) ? 1 : 0;
     untie *STDERR if $retie_stderr;
@@ -752,7 +754,9 @@ sub _launch_optimizer {
     die 'Could not persist preview launch state' unless _remember_running($job);
     my ($process, $launch_error);
     eval {
-        local %ENV = (%ENV, %$process_environment);
+        local %ENV = %ENV;
+        delete @ENV{@$private_keys, 'BLISS_GUIDANCE_PROVIDER_ENV_V1'};
+        @ENV{keys %$process_environment} = values %$process_environment;
         $process = Proc::Background->new(
             {
                 die_upon_destroy => 1,
@@ -780,12 +784,13 @@ sub _launch_optimizer {
 }
 
 sub _guidance_process_environment {
-    my $built = shift || {};
+    my ($built, $supports_isolation) = @_;
+    $built ||= {};
     my %active = map { ($_->{id} || '') => 1 }
         @{$built->{request}->{guidance_addons} || []};
     my $policies = $built->{options}->{guidance_provider_policies};
     $policies = {} unless ref($policies) eq 'HASH';
-    my %environment;
+    my (%environment, %private, %private_keys);
     for my $provider (@{ref($built->{capability}->{discovered_guidance_providers}) eq 'ARRAY'
         ? $built->{capability}->{discovered_guidance_providers} : []}) {
         next unless ref($provider) eq 'HASH' && $provider->{available};
@@ -799,16 +804,41 @@ sub _guidance_process_environment {
             $provider, $resolved->{effective}, {},
         );
         for my $key (keys %$provided) {
-            die "guidance providers disagree on process environment $key"
-                if exists $environment{$key} && $environment{$key} ne $provided->{$key};
-            $environment{$key} = $provided->{$key};
+            die 'provider attempted to replace the private environment envelope'
+                if uc($key) eq 'BLISS_GUIDANCE_PROVIDER_ENV_V1';
+            $private_keys{$key} = 1;
+        }
+        if (keys %$provided) {
+            die 'duplicate native provider environment' if exists $private{$native_id};
+            $private{$native_id} = $provided;
+            $log->warn("Guidance provider $provider_id: optimizer cannot isolate its private environment; continuing without its credentials")
+                unless $supports_isolation;
+        }
+    }
+    if ($supports_isolation && keys %private) {
+        my $encoded = JSON::XS->new->canonical->ascii->encode(\%private);
+        if (length($encoded) <= 16 * 1024) {
+            $environment{BLISS_GUIDANCE_PROVIDER_ENV_V1} = $encoded;
+        } else {
+            $log->warn('Guidance provider environments exceed the supported size; continuing without provider credentials');
         }
     }
     if (!exists $ENV{RAYON_NUM_THREADS}) {
         my $workers = _background_parallel_workers();
         $environment{RAYON_NUM_THREADS} = $workers if $workers;
     }
-    return \%environment;
+    return (\%environment, [sort keys %private_keys]);
+}
+
+sub supports_optimizer_provider_environment {
+    my $bytes = shift;
+    return 0 unless defined($bytes) && !ref($bytes);
+    my $metadata = eval { JSON::PP->new->decode($bytes) };
+    return 0 unless ref($metadata) eq 'HASH'
+        && defined($metadata->{program}) && !ref($metadata->{program})
+        && $metadata->{program} eq 'bliss-playlist-optimizer';
+    my $flag = $metadata->{guidance_provider_env_v1};
+    return JSON::PP::is_bool($flag) && $flag ? 1 : 0;
 }
 
 sub _track_label {

@@ -88,6 +88,9 @@ sub initPlugin {
     my $optimizer_supports_v3_reader_lifecycle =
         Plugins::BetterCallBliss::GuidanceLeaseCoordinator::supports_optimizer(
             _binaryVersionOutput($optimizer_binary));
+    my $optimizer_supports_provider_env =
+        Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment(
+            _binaryVersionOutput($optimizer_binary));
     $optimizer_supports_destination_blocks =
         _optimizerSupportsDestinationBlocks($optimizer_binary);
     $optimizer_supports_fixed_gap_count =
@@ -116,6 +119,7 @@ sub initPlugin {
         $optimizer_supports_progress,
         $optimizer_supports_trusted_request,
         $optimizer_supports_v3_reader_lifecycle,
+        $optimizer_supports_provider_env,
     );
     Plugins::BetterCallBliss::ContextMenu::init(
         $optimizer_supports_destination_blocks,
