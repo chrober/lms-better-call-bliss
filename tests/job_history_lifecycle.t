@@ -115,6 +115,22 @@ ok(Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment('{"pr
         'an optimizer without isolation support receives no secret envelope');
     is_deeply([sort @{$legacy_remove || []}], [qw(FIRST_ONLY SECOND_ONLY SHARED_KEY)],
         'unsupported optimizers still have inherited provider-specific keys removed');
+    local $ENV{SHARED_KEY} = 'ambient-secret';
+    local $ENV{BLISS_GUIDANCE_PROVIDER_ENV_V1} = 'old-envelope';
+    my $launch_environment;
+    my $launched = eval {
+        Plugins::BetterCallBliss::Jobs::_with_guidance_process_environment($built, 1, sub {
+            $launch_environment = {map { $_=>$ENV{$_} } qw(SHARED_KEY FIRST_ONLY SECOND_ONLY BLISS_GUIDANCE_PROVIDER_ENV_V1)};
+        });
+        1;
+    };
+    ok($launched, 'optimizer launch scopes the private environment');
+    ok(!defined($launch_environment->{SHARED_KEY}) && !defined($launch_environment->{FIRST_ONLY})
+        && !defined($launch_environment->{SECOND_ONLY}), 'optimizer does not inherit provider-specific keys');
+    is($launch_environment->{BLISS_GUIDANCE_PROVIDER_ENV_V1}, $environment->{BLISS_GUIDANCE_PROVIDER_ENV_V1},
+        'optimizer receives the provider-addressed envelope');
+    is($ENV{SHARED_KEY}, 'ambient-secret', 'Lyrion parent environment is restored after launch');
+    is($ENV{BLISS_GUIDANCE_PROVIDER_ENV_V1}, 'old-envelope', 'the parent envelope is restored after launch');
 }
 
 $HistoryTestPrefs::cache = tempdir(CLEANUP => 1);
