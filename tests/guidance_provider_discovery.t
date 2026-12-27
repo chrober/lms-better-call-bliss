@@ -82,6 +82,14 @@ require 'BetterCallBliss/GuidanceProviderDiscovery.pm';
 
 {
     my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
+    $descriptor->{native_spi}{realtime_score_deadline_ms} = 500;
+    is(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), '', 'real-time score deadline hint is accepted');
+    $descriptor->{native_spi}{realtime_score_deadline_ms} = 0;
+    like(Plugins::BetterCallBliss::GuidanceProviderDiscovery::_validate_descriptor($descriptor), qr/real.time.*deadline/i,
+        'invalid real-time score deadline is rejected');
+}
+{
+    my $descriptor = Plugins::GuidanceGood::Plugin::guidance_provider_descriptor_v1();
     $descriptor->{presentation} = {listening_history_logging=>{
         channels=>{playcount=>'playcount'}, controls=>{playcount_influence=>'playcount_influence'},
         families=>{custom_counts=>'listening_playcount'},
