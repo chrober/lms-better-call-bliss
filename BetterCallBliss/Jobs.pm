@@ -809,13 +809,23 @@ sub _guidance_process_environment {
         my $provided = Plugins::BetterCallBliss::GuidanceProviderDiscovery::process_environment(
             $provider, $resolved->{effective}, {},
         );
+        my $invalid = keys(%$provided) > 64;
         for my $key (keys %$provided) {
-            die 'provider attempted to replace the private environment envelope'
-                if uc($key) eq 'BLISS_GUIDANCE_PROVIDER_ENV_V1';
             $private_keys{$key} = 1;
+            $invalid = 1 if length($key) > 128 || uc($key) eq 'BLISS_GUIDANCE_PROVIDER_ENV_V1'
+                || index($provided->{$key}, "\0") >= 0;
         }
         if (keys %$provided) {
             die 'duplicate native provider environment' if exists $private{$native_id};
+            my %string_values = map { $_ => sprintf('%s', $provided->{$_}) } keys %$provided;
+            $provided = \%string_values;
+            my %candidate = (%private, $native_id => $provided);
+            my $encoded = eval { JSON::XS->new->canonical->ascii->encode(\%candidate) };
+            $invalid = 1 if keys(%candidate) > 64 || !defined($encoded) || length($encoded) > 16 * 1024;
+            if ($invalid) {
+                $log->warn("Guidance provider $provider_id: invalid or oversized private environment; continuing without its credentials");
+                next;
+            }
             $private{$native_id} = $provided;
             $log->warn("Guidance provider $provider_id: optimizer cannot isolate its private environment; continuing without its credentials")
                 unless $supports_isolation;

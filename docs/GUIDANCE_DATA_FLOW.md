@@ -153,9 +153,14 @@ In **API Key** mode the native provider reads or obtains bounded relations
 during `prepare` and transactionally persists complete responses in its own
 SQLite graph; subsequent scoring remains network-free. The provider plugin also
 offers an explicit background update over a frozen snapshot of local Lyrion
-artists and Artist MBIDs. The key reaches the native provider only through its
-child-process environment and is not written to optimizer requests, artifacts,
-SQLite, logs, progress, or results. In LastMix
+artists and Artist MBIDs. The key passes in a provider-addressed optimizer
+process environment, then in that provider's child-process environment; it is
+not written to optimizer requests, artifacts, SQLite, logs, progress, or
+results. The optimizer removes other providers' declared private environment
+keys before starting each child. This is not an operating-system sandbox: a
+suitably privileged process can still inspect process environments. If the
+optimizer does not advertise this isolation capability, Better Call Bliss does
+not pass provider credentials. In LastMix
 mode a remote, unresolved, stale, or non-LMS track is not a native candidate.
 Missing network access, rate limiting, or provider failure leaves the evidence
 partial or absent and the job continues with Bliss alone.
