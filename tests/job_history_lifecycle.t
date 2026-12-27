@@ -76,6 +76,40 @@ require "$FindBin::Bin/../BetterCallBliss/JobHistory.pm";
 $INC{'Plugins/BetterCallBliss/JobHistory.pm'} = __FILE__;
 require "$FindBin::Bin/../BetterCallBliss/Jobs.pm";
 
+{
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::process_environment = sub {
+        my $provider = shift;
+        return $provider->{provider_id} eq 'first'
+            ? {SHARED_KEY=>'first-secret', FIRST_ONLY=>'one'}
+            : {SHARED_KEY=>'second-secret', SECOND_ONLY=>'two'};
+    };
+    my $built = {
+        request=>{guidance_addons=>[{id=>'native-first'}, {id=>'native-second'}]},
+        capability=>{discovered_guidance_providers=>[
+            {provider_id=>'first', available=>1, descriptor=>{native_spi=>{provider_id=>'native-first'}}},
+            {provider_id=>'second', available=>1, descriptor=>{native_spi=>{provider_id=>'native-second'}}},
+        ]},
+        options=>{guidance_provider_policies=>{
+            first=>{valid=>1, enabled=>1, effective=>{}}, second=>{valid=>1, enabled=>1, effective=>{}}}},
+    };
+    my ($environment, $remove);
+    my $ok = eval { ($environment, $remove) = Plugins::BetterCallBliss::Jobs::_guidance_process_environment($built, 1); 1 };
+    ok($ok, 'provider-specific values may use the same environment key without colliding');
+    my $envelope = $environment && eval { JSON::XS->new->decode($environment->{BLISS_GUIDANCE_PROVIDER_ENV_V1}) };
+    is_deeply($envelope, {'native-first'=>{SHARED_KEY=>'first-secret', FIRST_ONLY=>'one'},
+        'native-second'=>{SHARED_KEY=>'second-secret', SECOND_ONLY=>'two'}},
+        'private environments are addressed to their native providers');
+    is_deeply([sort @{$remove || []}], [qw(FIRST_ONLY SECOND_ONLY SHARED_KEY)],
+        'provider-specific keys are removed from the inherited optimizer environment');
+    ok(!exists($environment->{SHARED_KEY}), 'individual provider secrets are not merged into the optimizer environment');
+    my ($legacy_environment, $legacy_remove) = eval { Plugins::BetterCallBliss::Jobs::_guidance_process_environment($built, 0) };
+    ok(!$@ && !exists($legacy_environment->{BLISS_GUIDANCE_PROVIDER_ENV_V1}),
+        'an optimizer without isolation support receives no secret envelope');
+    is_deeply([sort @{$legacy_remove || []}], [qw(FIRST_ONLY SECOND_ONLY SHARED_KEY)],
+        'unsupported optimizers still have inherited provider-specific keys removed');
+}
+
 $HistoryTestPrefs::cache = tempdir(CLEANUP => 1);
 my $crash_root = "$HistoryTestPrefs::cache/bettercallbliss/jobs";
 require File::Path;
