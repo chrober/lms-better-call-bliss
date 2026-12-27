@@ -23,3 +23,27 @@ jobs:
         run: prove -l tests
       - name: Run release feed updater tests
         run: python -m unittest discover -s tests -p "test_*.py"
+
+  real-guidance-environment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-playlist-optimizer
+          ref: eb601d54664b6cabe1611d9692d48de2e1a0c6b8
+          path: integration/optimizer
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libjson-xs-perl libdbi-perl libdbd-sqlite3-perl libfile-slurp-perl libproc-background-perl liburi-perl
+      - name: Build optimizer
+        run: cargo build --locked --manifest-path integration/optimizer/Cargo.toml
+      - name: Exercise real provider environment isolation
+        run: |
+          mkdir -p Plugins
+          ln -s ../BetterCallBliss Plugins/BetterCallBliss
+          export BLISS_BCB_TEST_NATIVE_ROOT="$GITHUB_WORKSPACE/integration/optimizer"
+          export BLISS_BCB_TEST_OPTIMIZER="$BLISS_BCB_TEST_NATIVE_ROOT/target/debug/bliss-playlist-optimizer"
+          prove -l tests/job_history_lifecycle.t

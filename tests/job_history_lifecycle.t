@@ -520,4 +520,51 @@ Plugins::BetterCallBliss::Jobs::_start_scan_snapshot_phase('preview-6000-capture
 Plugins::BetterCallBliss::Jobs::shutdown();
 ok($shutdown_capture->{cancelled}, 'server shutdown requests snapshot worker cancellation');
 
+SKIP: {
+    my $root = $ENV{BLISS_BCB_TEST_NATIVE_ROOT};
+    my $optimizer = $ENV{BLISS_BCB_TEST_OPTIMIZER};
+    skip 'set the optimizer fixture paths for real provider-environment integration', 5 unless $root && $optimizer;
+    require Cwd;
+    my $fixture = Cwd::abs_path("$FindBin::Bin/fixtures/private_guidance_provider.py");
+    my $delegate = "$root/fixtures/synthetic/guidance-v3-target-provider.py";
+    open my $input, '<:raw', "$root/fixtures/synthetic/adaptive-scoring-request.json" or die $!;
+    my $request = JSON::XS->new->decode(do { local $/; <$input> });
+    close $input;
+    $request->{guidance_addons} = [map {+{id=>"native-$_", program=>'python3', spi_version=>3,
+        args=>[$fixture, "native-$_", $delegate], options=>{}, artifacts=>[], resources=>[], timeout_ms=>5000}} qw(first second)];
+    $request->{guidance_policy} = [map {+{provider_id=>"native-$_", channel=>'track', weight=>0.5}} qw(first second)];
+    my $directory = tempdir(CLEANUP=>1);
+    my $request_path = "$directory/request.json";
+    my $bytes = JSON::XS->new->canonical->encode($request);
+    open my $output, '>:raw', $request_path or die $!;
+    print {$output} $bytes;
+    close $output or die $!;
+    unlike($bytes, qr/first-secret|second-secret/, 'private provider values are not in the optimizer request');
+    my $built = {request=>{guidance_addons=>$request->{guidance_addons}}, capability=>{discovered_guidance_providers=>[
+        map {+{provider_id=>$_,available=>1,descriptor=>{native_spi=>{provider_id=>"native-$_"}}}} qw(first second)]},
+        options=>{guidance_provider_policies=>{map {$_=>{valid=>1,enabled=>1,effective=>{}}} qw(first second)}}};
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::process_environment = sub {
+        return $_[0]{provider_id} eq 'first' ? {PRIVATE_A=>'first-secret'} : {PRIVATE_B=>'second-secret'};
+    };
+    my $old = Cwd::getcwd();
+    chdir $root or die $!;
+    my ($result_bytes, $exit);
+    Plugins::BetterCallBliss::Jobs::_with_guidance_process_environment($built, 1, sub {
+        open my $child, '-|', $optimizer, 'route', '--request', $request_path, '--trusted-request' or die $!;
+        $result_bytes = do { local $/; <$child> };
+        close $child;
+        $exit = $?;
+    });
+    chdir $old or die $!;
+    is($exit, 0, 'real optimizer completes under the Better Call Bliss launch environment');
+    unlike($result_bytes || '', qr/first-secret|second-secret/, 'optimizer output does not contain private values');
+    my $result = eval { JSON::XS->new->decode($result_bytes) } || {};
+    my @readers = sort map { $_->{provider_id} } grep { ($_->{state} || '') eq 'reaped' }
+        @{$result->{guidance_reader_lifecycle} || []};
+    is_deeply(\@readers, [qw(native-first native-second)], 'both real provider processes prepare and are reaped');
+    my @failed = grep { ($_->{state} || '') eq 'failed' } @{$result->{guidance_addon_diagnostics} || []};
+    is(scalar(@failed), 0, 'neither provider rejects or leaks its isolated environment');
+}
+
 done_testing();
