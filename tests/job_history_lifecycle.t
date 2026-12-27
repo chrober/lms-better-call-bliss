@@ -131,6 +131,10 @@ ok(Plugins::BetterCallBliss::Jobs::supports_optimizer_provider_environment('{"pr
         'optimizer receives the provider-addressed envelope');
     is($ENV{SHARED_KEY}, 'ambient-secret', 'Lyrion parent environment is restored after launch');
     is($ENV{BLISS_GUIDANCE_PROVIDER_ENV_V1}, 'old-envelope', 'the parent envelope is restored after launch');
+    Plugins::BetterCallBliss::Jobs::_with_guidance_process_environment($built, 0, sub {
+        ok(!exists($ENV{SHARED_KEY}) && !exists($ENV{BLISS_GUIDANCE_PROVIDER_ENV_V1}),
+            'an older optimizer inherits neither provider keys nor a stale private envelope');
+    });
 }
 
 $HistoryTestPrefs::cache = tempdir(CLEANUP => 1);

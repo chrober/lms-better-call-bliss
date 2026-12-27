@@ -746,25 +746,22 @@ sub _launch_optimizer {
     push @params, '--trusted-request' if $optimizer_supports_trusted_request;
     push @params, '--progress', $job->{progress_path}
         if $optimizer_supports_progress && $job->{progress_path};
-    my ($process_environment, $private_keys) = _guidance_process_environment($built, $optimizer_supports_provider_env);
-
     my $retie_stderr = !main::ISWINDOWS && tied(*STDERR) ? 1 : 0;
     untie *STDERR if $retie_stderr;
     $job->{_history_launching} = 1;
     die 'Could not persist preview launch state' unless _remember_running($job);
     my ($process, $launch_error);
     eval {
-        local %ENV = %ENV;
-        delete @ENV{@$private_keys, 'BLISS_GUIDANCE_PROVIDER_ENV_V1'};
-        @ENV{keys %$process_environment} = values %$process_environment;
-        $process = Proc::Background->new(
-            {
-                die_upon_destroy => 1,
-                stdout => $result_fh,
-                stderr => $stderr_fh,
-            },
-            @params,
-        );
+        _with_guidance_process_environment($built, $optimizer_supports_provider_env, sub {
+            $process = Proc::Background->new(
+                {
+                    die_upon_destroy => 1,
+                    stdout => $result_fh,
+                    stderr => $stderr_fh,
+                },
+                @params,
+            );
+        });
     };
     $launch_error = $@;
     tie *STDERR, 'Slim::Utils::Log::Trapper' if $retie_stderr;
@@ -781,6 +778,15 @@ sub _launch_optimizer {
         ? 'Optimizing and selecting additions' : 'Optimizing';
     _remember_running($job);
     _schedule_poll($job, 0.5);
+}
+
+sub _with_guidance_process_environment {
+    my ($built, $supports_isolation, $launch) = @_;
+    my ($environment, $private_keys) = _guidance_process_environment($built, $supports_isolation);
+    local %ENV = %ENV;
+    delete @ENV{@$private_keys, 'BLISS_GUIDANCE_PROVIDER_ENV_V1'};
+    @ENV{keys %$environment} = values %$environment;
+    return $launch->();
 }
 
 sub _guidance_process_environment {
