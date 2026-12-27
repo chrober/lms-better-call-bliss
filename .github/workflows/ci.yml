@@ -46,4 +46,4 @@ jobs:
           ln -s ../BetterCallBliss Plugins/BetterCallBliss
           export BLISS_BCB_TEST_NATIVE_ROOT="$GITHUB_WORKSPACE/integration/optimizer"
           export BLISS_BCB_TEST_OPTIMIZER="$BLISS_BCB_TEST_NATIVE_ROOT/target/debug/bliss-playlist-optimizer"
-          prove -l tests/job_history_lifecycle.t
+          prove -l tests/job_history_lifecycle.t tests/guidance_snapshot_retention.t

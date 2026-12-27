@@ -225,4 +225,84 @@ ok(!$prepared_job->{_guidance_unconfirmed_readers}, 'confirmed result permits ev
     Plugins::BetterCallBliss::Jobs::_cleanup_scan_snapshot($multi_job);
     is($multi_snapshot->{cleaned},1,'scan snapshot can be removed after all readers exit');
 }
+SKIP: {
+    my $root = $ENV{BLISS_BCB_TEST_NATIVE_ROOT};
+    my $optimizer = $ENV{BLISS_BCB_TEST_OPTIMIZER};
+    skip 'requires native optimizer integration fixture', 1 unless $root && $optimizer;
+    subtest 'real bridge with third-party acquisition and immutable reader' => sub {
+        require Cwd;
+        $INC{'Slim/Utils/PluginManager.pm'} = __FILE__;
+        require './BetterCallBliss/GuidanceProviderDiscovery.pm';
+        my $old = Cwd::getcwd();
+        chdir $root or die $!;
+        my $dir = File::Temp->newdir('bcb-guidance-XXXXXX',DIR=>'.');
+        my $json = JSON::PP->new->canonical->utf8;
+        my $write = sub {
+            my ($path,$data) = @_;
+            my $bytes = $json->encode($data);
+            open my $fh, '>:raw', $path or die $!;
+            print {$fh} $bytes;
+            close $fh or die $!;
+            return {path=>$path,sha256=>sha256_hex($bytes),schema_identity=>$data->{schema_identity}};
+        };
+        open my $fh, '<:raw','fixtures/synthetic/fixed-gap-count-request.json' or die $!;
+        my $request = $json->decode(do { local $/; <$fh> });
+        close $fh;
+        my $cache_id = 'synthetic-db';
+        $request->{artifacts}{database}{cache_identity} = $cache_id;
+        $request->{selection} = {variation_percent=>0,generation_seed=>20260721,guidance_as_of_unix_seconds=>100};
+        $request->{artifacts}{local_candidate_inventory} = $write->("$dir/rows.json",{
+            schema_identity=>'lms-local-candidate-inventory-v1',database_cache_identity=>$cache_id,allowed_row_ids=>[1..18]});
+        $request->{artifacts}{candidate_identities} = $write->("$dir/candidates.json",{
+            schema_identity=>'eligible-candidate-identities-v1',database_cache_identity=>$cache_id,
+            candidates=>[map {+{row_id=>$_, candidate_id=>"bliss-row-$_", lms_urlmd5=>sprintf('%032x',$_)}} 1..18]});
+        my $provider = {module=>'ExternalRatings',provider_id=>'external-ratings',available=>1,
+            descriptor=>{native_spi=>{provider_id=>'opaque-native',spi_version=>3},
+                controls=>[{key=>'strength',guidance_channel=>'track',guidance_policy=>'bounded_influence'}]}};
+        my $built = {request=>$request,capability=>{discovered_guidance_providers=>[$provider]},
+            options=>{guidance_provider_policies=>{'external-ratings'=>{valid=>1,enabled=>1,effective=>{strength=>50}}}}};
+        my ($ready,$cleanup);
+        no warnings 'once';
+        local *Slim::Utils::Timers::setTimer = sub {};
+        local *ExternalRatings::guidance_provider_acquire_artifacts_v1 = sub {
+            my ($class,$policy,$context,$done) = @_;
+            my $meta = $write->("$dir/ratings.json",{schema_identity=>'scores-v1',job_id=>$context->{job_id}});
+            $done->({available=>1,artifacts=>[{kind=>'scores-v1',path=>$meta->{path},sha256=>$meta->{sha256}}],
+                artifact_lease_v1=>{durable=>1,guard=>{},release=>sub { $cleanup++ }}});
+        };
+        local *ExternalRatings::guidance_provider_native_spi_config_v1 = sub {
+            my ($class,$policy,$context) = @_;
+            my $lease = $context->{provider_artifact_lease_v1};
+            my $files = $context->{provider_artifacts};
+            my $snapshot = {kind=>'scores',path=>$files->[0]{path},access=>'read_only',
+                consistency=>{kind=>'snapshot',generation=>'sha256:'.$files->[0]{sha256}}};
+            $context->{register_resource_lease_v1}->({%$lease,resources=>[$snapshot],artifacts=>$files});
+            return {id=>'opaque-native',spi_version=>3,program=>'python',
+                args=>['fixtures/synthetic/guidance-v3-target-provider.py','opaque-native'],
+                timeout_ms=>5000,options=>{expected_resource=>$snapshot},resources=>[],resources_v3=>[$snapshot],artifacts=>$files};
+        };
+        Plugins::BetterCallBliss::Jobs::_acquire_guidance_plan($built, sub {1}, sub { $ready++ });
+        is($ready,1,'provider acquisition completed once');
+        my $job = {id=>$request->{job_id},semantic_path=>"$dir/semantic.json",request_path=>"$dir/request.json"};
+        local *Plugins::BetterCallBliss::Jobs::_write_json = $write;
+        local *Plugins::BetterCallBliss::Jobs::_artifact_descriptor = sub { return {path=>$_[0],sha256=>'a' x 64} };
+        local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { 1 };
+        ok(Plugins::BetterCallBliss::Jobs::_prepare_guidance_request($job,$built,{},Plugins::BlissGuidance::ResourceLease->new),
+            'factory output bound to request');
+        ok($job->{_guidance_unconfirmed_readers} && !$cleanup,'private resource remains held before launch');
+        open my $native, '-|', $optimizer,'bridge','--request',$job->{request_path},'--trusted-request' or die $!;
+        my $bytes = do { local $/; <$native> };
+        close $native;
+        my $exit = $?;
+        is($exit,0,'real bridge job succeeds');
+        $job->{artifact} = $bytes ? $json->decode($bytes) : {};
+        my $diag = $job->{artifact}{guidance_addon_diagnostics}[0] || {};
+        ok($diag->{accepted_signals} && $diag->{score_batches},'unfamiliar provider contributes to native scoring');
+        ok(!$cleanup,'process return alone does not release the artifact');
+        ok(Plugins::BetterCallBliss::Jobs::_settle_guidance_leases($job,$exit),'verified native result settles lease');
+        is($cleanup,1,'only confirmed reader completion releases the artifact');
+        undef $dir;
+        chdir $old or die $!;
+    };
+}
 done_testing();
