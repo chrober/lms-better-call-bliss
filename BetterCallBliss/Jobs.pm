@@ -198,10 +198,15 @@ sub _prune_history {
         } else {
             next unless _history_process_exited($job->{_history_optimizer_pid});
         }
+        # A long-running orphan may finish after the bounded startup retries.
+        # Recheck once while handling its normal history lifecycle.
+        my $recovered = $job->{_guidance_recovery_pending} && _recover_guidance_job($job);
+        delete @{$job}{qw(_guidance_recovery_pending _guidance_unconfirmed_readers)} if $recovered;
         delete @{$job}{qw(_history_orphaned _history_cleanup_pending _history_external_pending _history_launching)};
         my $ok = eval { $job_history->save($job); 1 };
         unless ($ok) {
             $job->{_history_orphaned} = 1;
+            $job->{_guidance_unconfirmed_readers} = 1 if $recovered;
             $log->warn('Could not save preview history: ' . $@);
         }
     }
