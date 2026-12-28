@@ -23,6 +23,7 @@ BEGIN {
     sub logger { bless {}, 'TestLog' }
     package TestLog;
     sub warn {}
+    sub info {}
     for my $module (qw(
         Proc/Background.pm Slim/Music/Import.pm Slim/Utils/Log.pm Slim/Utils/Misc.pm
         Slim/Utils/Prefs.pm Slim/Utils/Strings.pm Slim/Utils/Timers.pm Slim/Utils/Unicode.pm
@@ -46,8 +47,12 @@ require './BetterCallBliss/GuidancePreparation.pm';
 $INC{'Plugins/BetterCallBliss/GuidancePreparation.pm'} = __FILE__;
 require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
 $INC{'Plugins/BlissGuidance/ResourceLease.pm'} = __FILE__;
+require './BetterCallBliss/Plugins/BlissGuidance/LeaseJournal.pm';
+$INC{'Plugins/BlissGuidance/LeaseJournal.pm'} = __FILE__;
 require './BetterCallBliss/GuidanceLeaseCoordinator.pm';
 $INC{'Plugins/BetterCallBliss/GuidanceLeaseCoordinator.pm'} = __FILE__;
+require './BetterCallBliss/GuidanceRestartRecovery.pm';
+$INC{'Plugins/BetterCallBliss/GuidanceRestartRecovery.pm'} = __FILE__;
 {
     package SnapshotFixture;
     sub cleanup { $_[0]->{cleaned}++ }
@@ -88,18 +93,21 @@ my $registry = Plugins::BlissGuidance::ResourceLease->new;
 ok($registry->hold('lease-1',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {}},[$resource],[]),
     'fixture lease is retained');
 my $launch_job = {id=>'preview-test',state=>'running',request_path=>$request_path};
-my $records = [{lease_id=>'lease-1',provider_id=>'native'}];
+my $records = [{lease_id=>'lease-1',provider_id=>'native',plugin_provider_id=>'fixture-provider'}];
 ok(!Plugins::BetterCallBliss::Jobs::_bind_guidance_leases($launch_job,$registry,{}),
     'malformed lease records cannot be treated as no leases');
 my $persisted;
+my $lease_journal = Plugins::BlissGuidance::LeaseJournal->new(File::Temp::tempdir(CLEANUP=>1));
 {
     no warnings 'redefine';
     local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { $persisted = $_[0]{_guidance_unconfirmed_readers}; return 1 };
+    local *Plugins::BetterCallBliss::Jobs::_guidance_journal = sub { $lease_journal };
     my $bind = sub { return 0 unless defined &Plugins::BetterCallBliss::Jobs::_bind_guidance_leases;
         return Plugins::BetterCallBliss::Jobs::_bind_guidance_leases(@_) };
     ok($bind->($launch_job,$registry,$records), 'exact lease and request bind before launch');
 }
 ok($persisted, 'unconfirmed-reader protection is persisted before binding permits launch');
+ok($lease_journal->read('lease-1'), 'the lease binding is journalled before optimizer launch');
 ok($launch_job->{_guidance_lease_coordinator}, 'job retains its coordinator');
 my $registry2 = Plugins::BlissGuidance::ResourceLease->new;
 ok($registry2->hold('lease-2',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {}},[$resource],[]),
@@ -201,9 +209,11 @@ ok(!$prepared_job->{_guidance_unconfirmed_readers}, 'confirmed result permits ev
     {
         no warnings 'redefine';
         local *Plugins::BetterCallBliss::Jobs::_remember_running = sub { 1 };
+        my $journal = Plugins::BlissGuidance::LeaseJournal->new(File::Temp::tempdir(CLEANUP=>1));
+        local *Plugins::BetterCallBliss::Jobs::_guidance_journal = sub { $journal };
         ok(Plugins::BetterCallBliss::Jobs::_bind_guidance_leases($multi_job,$multi_registry,[
-            {lease_id=>'lease-a',provider_id=>'provider-a'},
-            {lease_id=>'lease-b',provider_id=>'provider-b'},
+            {lease_id=>'lease-a',provider_id=>'provider-a',plugin_provider_id=>'fixture-a'},
+            {lease_id=>'lease-b',provider_id=>'provider-b',plugin_provider_id=>'fixture-b'},
         ]), 'partial job binds both leases before launch');
     }
     $multi_job->{artifact} = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',
@@ -304,5 +314,38 @@ SKIP: {
         undef $dir;
         chdir $old or die $!;
     };
+}
+{
+    my $root = File::Temp::tempdir(CLEANUP=>1);
+    my $dir = "$root/preview-123-recover";
+    File::Path::make_path("$dir/guidance-leases");
+    my $artifact = {kind=>'fixture',path=>'/private/evidence',sha256=>'a' x 64};
+    my $json = JSON::PP->new->canonical->utf8;
+    my $request = $json->encode({job_id=>'preview-123-recover',guidance_addons=>[
+        {id=>'fixture-native',resources_v3=>[],artifacts=>[$artifact]}]});
+    open my $req, '>:raw', "$dir/request.json" or die $!; print {$req} $request; close $req;
+    my $hash = sha256_hex($request);
+    my $proof = {schema_version=>1,artifact_kind=>'adaptive-route-v1',job_id=>'preview-123-recover',
+        request_sha256=>$hash,guidance_reader_lifecycle=>[{provider_id=>'fixture-native',state=>'reaped'}]};
+    open my $out, '>:raw', "$dir/result.json" or die $!; print {$out} $json->encode($proof); close $out;
+    my $journal = Plugins::BlissGuidance::LeaseJournal->new("$dir/guidance-leases");
+    ok($journal->create('fixture',{provider_id=>'fixture-provider',native_provider_id=>'fixture-native',
+        resources=>[],artifacts=>[$artifact],binding=>{job_id=>'preview-123-recover',
+        provider_id=>'fixture-native',request_sha256=>$hash}}), 'startup recovery fixture is journalled');
+    my $released = 0;
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::discover = sub { return {providers=>[
+        {available=>1,provider_id=>'fixture-provider',descriptor=>{native_spi=>{provider_id=>'fixture-native'}}}]} };
+    local *Plugins::BetterCallBliss::GuidanceProviderDiscovery::recover_lease = sub {
+        return {durable=>1,guard=>{},resources=>[],artifacts=>[$artifact],release=>sub {$released++}};
+    };
+    if ($^O eq 'MSWin32') {
+        ok(!Plugins::BetterCallBliss::Jobs::_recover_guidance_job({id=>'preview-123-recover'},$root),
+            'startup recovery is disabled without Windows lock proof');
+    } else {
+        ok(Plugins::BetterCallBliss::Jobs::_recover_guidance_job({id=>'preview-123-recover'},$root),
+            'startup reconnects a matching provider and recovers the completed lease');
+        is($released,1,'startup recovery invokes the provider-owned release');
+    }
 }
 done_testing();

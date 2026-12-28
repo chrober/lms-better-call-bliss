@@ -3,6 +3,7 @@ package Plugins::BetterCallBliss::GuidanceLeaseCoordinator;
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
+use Fcntl qw(O_RDONLY);
 use JSON::PP ();
 
 sub supports_optimizer {
@@ -17,18 +18,24 @@ sub supports_optimizer {
 }
 
 sub new {
-    my ($class, $registry) = @_;
-    return bless {registry=>$registry, bindings=>[]}, $class;
+    my ($class, $registry, $journal) = @_;
+    return bless {registry=>$registry, journal=>$journal, bindings=>[]}, $class;
 }
 
 sub _read_request {
     my $path = shift;
     return unless defined($path) && !ref($path);
-    open my $fh, '<:raw', $path or return;
+    return if -l $path || !-f $path;
+    my @before = lstat($path);
+    return unless @before && $before[7] <= 256 * 1024 * 1024;
+    sysopen my $fh, $path, O_RDONLY or return;
+    binmode $fh, ':raw';
+    my @opened = stat($fh);
+    return unless @opened && $before[0] == $opened[0] && $before[1] == $opened[1];
     local $/;
     my $bytes = <$fh>;
     close $fh or return;
-    return unless defined $bytes;
+    return unless defined($bytes) && length($bytes) <= 256 * 1024 * 1024;
     my $request = eval { JSON::PP->new->utf8->decode($bytes) };
     return unless ref($request) eq 'HASH';
     return ($request, sha256_hex($bytes));
@@ -53,10 +60,17 @@ sub bind {
         return 0 unless @configs == 1 && ref($configs[0]{resources_v3}) eq 'ARRAY'
             && ref($configs[0]{artifacts}) eq 'ARRAY'
             && $self->{registry}->matches($record->{lease_id}, $configs[0]{resources_v3}, $configs[0]{artifacts});
-        push @pending, {lease_id=>$record->{lease_id}, binding=>{
-            job_id=>$job_id, provider_id=>$record->{provider_id}, request_sha256=>$hash}};
+        my $binding = {job_id=>$job_id, provider_id=>$record->{provider_id}, request_sha256=>$hash};
+        my $entry = {lease_id=>$record->{lease_id}, binding=>$binding};
+        if ($self->{journal}) {
+            return 0 unless defined($record->{plugin_provider_id}) && !ref($record->{plugin_provider_id});
+            $entry->{journal_record} = {provider_id=>$record->{plugin_provider_id}, native_provider_id=>$record->{provider_id},
+                resources=>$configs[0]{resources_v3}, artifacts=>$configs[0]{artifacts}, binding=>$binding};
+        }
+        push @pending, $entry;
     }
     for my $entry (@pending) {
+        return 0 if $self->{journal} && !$self->{journal}->create($entry->{lease_id}, $entry->{journal_record});
         return 0 unless $self->{registry}->bind_optimizer($entry->{lease_id}, $entry->{binding});
     }
     $self->{bindings} = \@pending;
@@ -75,10 +89,37 @@ sub settle {
             && defined($request->{job_id}) && !ref($request->{job_id})
             && $request->{job_id} eq $binding->{job_id}
             && $self->{registry}->settle_from_optimizer($entry->{lease_id}, $binding, $artifact);
+        $ok = 0 if $ok && $self->{journal} && !$self->{journal}->remove($entry->{lease_id});
         push @remaining, $entry unless $ok;
     }
     $self->{bindings} = \@remaining;
     return @remaining ? 0 : 1;
+}
+
+# Called only with a host-owned journal, request and result. Provider lookup is
+# supplied by the host; journal contents never select an executable or path.
+sub recover {
+    my ($self, $id, $path, $artifact, $resolve) = @_;
+    return 0 unless $self->{journal} && ref($resolve) eq 'CODE' && ref($artifact) eq 'HASH';
+    my $record = $self->{journal}->read($id) or return 0;
+    my ($request, $hash) = _read_request($path);
+    my $binding = $record->{binding};
+    return 0 unless $request && ref($binding) eq 'HASH' && defined($request->{job_id})
+        && !ref($request->{job_id}) && $request->{job_id} eq $binding->{job_id}
+        && $hash eq $binding->{request_sha256} && ref($request->{guidance_addons}) eq 'ARRAY';
+    my @configs = grep { ref($_) eq 'HASH' && ($_->{id} || '') eq $record->{native_provider_id} }
+        @{$request->{guidance_addons}};
+    return 0 unless @configs == 1 && ref($configs[0]{resources_v3}) eq 'ARRAY'
+        && ref($configs[0]{artifacts}) eq 'ARRAY';
+    my $json = JSON::PP->new->canonical;
+    return 0 unless eval { $json->encode($configs[0]{resources_v3}) eq $json->encode($record->{resources})
+        && $json->encode($configs[0]{artifacts}) eq $json->encode($record->{artifacts}) };
+    my $lease = eval { $resolve->($record->{provider_id}, $record->{native_provider_id},
+        $record->{resources}, $record->{artifacts}) };
+    return 0 unless ref($lease) eq 'HASH';
+    return 0 unless $self->{registry}->recover_optimizer($id, $lease, $record->{resources},
+        $record->{artifacts}, $binding, $artifact);
+    return $self->{journal}->remove($id) ? 1 : 0;
 }
 
 1;

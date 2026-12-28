@@ -114,6 +114,7 @@ sub init {
     $job_history = Plugins::BetterCallBliss::JobHistory->new($job_root);
     $history_recheck_scheduled = 0;
     for my $job ($job_history->load) {
+        $job->{_guidance_recovery_pending} = 1 if $job->{_guidance_unconfirmed_readers};
         if (($job->{state} || '') eq 'running') {
             $job->{state} = 'failed';
             $job->{stage} = 'Interrupted';
@@ -127,6 +128,64 @@ sub init {
         $jobs{$job->{id}} = $job;
     }
     _prune_history();
+    # Providers may not yet be registered during plugin initialization.
+    # Retry a few times after startup, without a permanent polling timer.
+    _schedule_guidance_recovery(0) if grep { $_->{_guidance_recovery_pending} } values %jobs;
+}
+
+sub _schedule_guidance_recovery {
+    my $attempt = shift;
+    my $scheduled_history = $job_history;
+    Slim::Utils::Timers::setTimer(undef, time() + 10, sub {
+        return unless $job_history && $job_history eq $scheduled_history;
+        for my $job (values %jobs) {
+            next unless $job->{_guidance_recovery_pending};
+            next unless _recover_guidance_job($job);
+            delete @{$job}{qw(_guidance_recovery_pending _guidance_unconfirmed_readers)};
+            eval { $job_history->save($job); 1 } or do {
+                $job->{_guidance_unconfirmed_readers} = 1;
+                $log->warn('Could not save recovered guidance lease state: ' . $@);
+            };
+        }
+        _prune_history();
+        _schedule_guidance_recovery($attempt + 1)
+            if $attempt < 5 && grep { $_->{_guidance_recovery_pending} } values %jobs;
+    });
+}
+
+sub _recover_guidance_job {
+    my ($job, $root_override) = @_;
+    return 0 unless ref($job) eq 'HASH' && ($job->{id} || '') =~ /\Apreview-\d+-[A-Za-z0-9_-]+\z/;
+    my $root = defined($root_override) ? $root_override : $job_root;
+    return 0 unless defined($root) && !ref($root);
+    my $dir = File::Spec->catdir($root, $job->{id});
+    return 0 if -l $dir || !-d $dir;
+    my $journal_root = File::Spec->catdir($dir, 'guidance-leases');
+    return 0 if -l $journal_root || !-d $journal_root;
+    local @INC = (File::Basename::dirname(__FILE__), @INC);
+    return 0 unless eval { require Plugins::BlissGuidance::LeaseJournal;
+        require Plugins::BetterCallBliss::GuidanceLeaseCoordinator;
+        require Plugins::BetterCallBliss::GuidanceRestartRecovery; 1 };
+    my $journal = eval { Plugins::BlissGuidance::LeaseJournal->new($journal_root) } or return 0;
+    my $registry = _guidance_lease_registry(1) or return 0;
+    return 0 unless $registry->can('recover_optimizer');
+    my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry, $journal);
+    my $discover = eval { Plugins::BetterCallBliss::GuidanceProviderDiscovery::discover() };
+    return 0 unless ref($discover) eq 'HASH' && ref($discover->{providers}) eq 'ARRAY';
+    my $resolve = sub {
+        my ($public, $native, $resources, $artifacts) = @_;
+        my @matches = grep { $_->{available} && ($_->{provider_id} || '') eq $public
+            && (($_->{descriptor}{native_spi} || {})->{provider_id} || '') eq $native }
+            @{$discover->{providers}};
+        return unless @matches == 1;
+        return Plugins::BetterCallBliss::GuidanceProviderDiscovery::recover_lease(
+            $matches[0], $resources, $artifacts);
+    };
+    my $ok = eval { Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $coordinator, $journal, $job->{id}, File::Spec->catfile($dir, 'request.json'),
+        File::Spec->catfile($dir, 'result.json'), $resolve) };
+    $log->info('Recovered completed guidance leases for preview ' . $job->{id}) if $ok;
+    return $ok ? 1 : 0;
 }
 
 sub _prune_history {
@@ -294,6 +353,19 @@ sub _guidance_lease_registry {
     return eval { $class->new };
 }
 
+sub _guidance_journal {
+    my $job = shift;
+    return unless ref($job) eq 'HASH' && defined($job->{request_path}) && !ref($job->{request_path});
+    my $dir = File::Basename::dirname($job->{request_path});
+    return unless -d $dir && !-l $dir;
+    my $root = File::Spec->catdir($dir, 'guidance-leases');
+    return if -l $root;
+    eval { make_path($root, {mode=>0700}) unless -d $root; 1 } or return;
+    local @INC = (File::Basename::dirname(__FILE__), @INC);
+    return unless eval { require Plugins::BlissGuidance::LeaseJournal; 1 };
+    return eval { Plugins::BlissGuidance::LeaseJournal->new($root) };
+}
+
 sub _bind_guidance_leases {
     my ($job, $registry, $records) = @_;
     return 1 unless defined $records;
@@ -301,7 +373,8 @@ sub _bind_guidance_leases {
     return 1 unless @$records;
     return 0 unless $job && blessed($registry)
         && eval { require Plugins::BetterCallBliss::GuidanceLeaseCoordinator; 1 };
-    my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry);
+    my $journal = _guidance_journal($job) or return 0;
+    my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry, $journal);
     $job->{_guidance_unconfirmed_readers} = 1;
     $job->{_guidance_lease_coordinator} = $coordinator;
     # Persist the protection before allowing an optimizer to start: an

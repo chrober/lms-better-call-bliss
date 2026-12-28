@@ -86,6 +86,7 @@ is(scalar @{$leased->{guidance_addons}}, 1, 'a matching durable lease admits the
 is(scalar @{$inputs->{guidance_lease_records} || []}, 1, 'lease is retained for the job lifecycle');
 my $record = $inputs->{guidance_lease_records}[0] || {};
 is($record->{provider_id}, 'third-party-native', 'lease is bound to the native provider identity');
+is($record->{plugin_provider_id}, 'third-party', 'lease remembers the discoverable provider for restart recovery');
 ok($registry->matches($record->{lease_id}, [$resource], []), 'lease covers the exact native launch descriptors');
 is($release_count, 0, 'request construction does not release the reader lease');
 

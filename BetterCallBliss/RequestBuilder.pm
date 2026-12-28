@@ -515,7 +515,7 @@ sub configure_guidance_addons {
                     $config->{resources_v3}, $config->{artifacts}) };
             if ($held) {
                 push @{$artifacts->{guidance_lease_records}}, {
-                    lease_id => $lease_id, provider_id => $config->{id},
+                    lease_id => $lease_id, provider_id => $config->{id}, plugin_provider_id => $provider_id,
                 };
                 push @policy, @provider_policy;
                 push @addons, $config;

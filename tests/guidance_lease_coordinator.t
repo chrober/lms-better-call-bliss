@@ -1,11 +1,12 @@
 use strict;
 use warnings;
 use Test::More;
-use File::Temp qw(tempfile);
+use File::Temp qw(tempfile tempdir);
 use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
 
 require './BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm';
+require './BetterCallBliss/Plugins/BlissGuidance/LeaseJournal.pm';
 my $loaded = eval { require './BetterCallBliss/GuidanceLeaseCoordinator.pm'; 1 };
 ok($loaded, 'lease coordinator is available');
 unless ($loaded) { done_testing(); exit 0 }
@@ -26,9 +27,13 @@ my $released = 0;
 my $registry = Plugins::BlissGuidance::ResourceLease->new;
 ok($registry->hold('lease-1',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$released++}},[$resource],[]),
     'fixture lease is held');
-my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry);
+my $journal = Plugins::BlissGuidance::LeaseJournal->new(tempdir(CLEANUP=>1));
+my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry, $journal);
 ok(!$coordinator->bind('wrong-job',$path,[{lease_id=>'lease-1',provider_id=>'native'}]), 'wrong job cannot bind');
-ok($coordinator->bind('preview-123-test',$path,[{lease_id=>'lease-1',provider_id=>'native'}]), 'exact request and descriptors bind');
+ok($coordinator->bind('preview-123-test',$path,[{lease_id=>'lease-1',provider_id=>'native',plugin_provider_id=>'fixture-provider'}]), 'exact request and descriptors bind');
+my $saved = $journal->read('lease-1');
+ok($saved && $saved->{binding}{request_sha256} eq $hash && $saved->{provider_id} eq 'fixture-provider',
+    'the exact provider and request binding are durable before launch');
 my $result = {schema_version=>1,artifact_kind=>'contextual-bridge-analysis-v1',job_id=>'preview-123-test',request_sha256=>$hash,
     guidance_reader_lifecycle=>[{provider_id=>'native',state=>'reaped'}]};
 ok(!$coordinator->settle($path,{%$result,request_sha256=>'b' x 64}), 'wrong request hash does not release');
@@ -39,6 +44,7 @@ ok(!$coordinator->settle($path,$result), 'changed request bytes do not release')
 open my $restore, '>:raw', $path or die $!; print {$restore} $json; close $restore;
 ok($coordinator->settle($path,$result), 'matching result and request release the lease');
 is($released,1,'lease is released exactly once');
+ok(!$journal->read('lease-1'), 'the journal entry is removed only after confirmed release');
 
 my $registry2 = Plugins::BlissGuidance::ResourceLease->new;
 ok($registry2->hold('lease-2',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$released++}},[$resource],[]),
@@ -129,5 +135,34 @@ is($released,1,'rejected bindings do not release or misattribute the resource');
     ok($coordinators{'preview-job-two'}->settle($paths{'preview-job-two'},$results{'preview-job-two'}),
         'second job subsequently settles using its own proof');
     is($counts{'preview-job-two'},1,'second job releases its own lease exactly once');
+}
+{
+    my $journal2 = Plugins::BlissGuidance::LeaseJournal->new(tempdir(CLEANUP=>1));
+    my ($input, $input_path) = tempfile(UNLINK=>1);
+    binmode $input, ':raw';
+    my $artifact = {kind=>'fixture',path=>'/private/evidence',sha256=>'a' x 64};
+    my $encoded = JSON::PP->new->canonical->utf8->encode({job_id=>'preview-recover',guidance_addons=>[
+        {id=>'fixture-native',resources_v3=>[],artifacts=>[$artifact]}]});
+    print {$input} $encoded; close $input;
+    my $binding = {job_id=>'preview-recover',provider_id=>'fixture-native',request_sha256=>sha256_hex($encoded)};
+    ok($journal2->create('recover-one',{provider_id=>'fixture-provider',native_provider_id=>'fixture-native',
+        resources=>[],artifacts=>[$artifact],binding=>$binding}), 'restart fixture is durable');
+    my ($released_recovery,$called)=(0,0);
+    my $recover = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new(Plugins::BlissGuidance::ResourceLease->new,$journal2);
+    my $resolver = sub { $called++; return {durable=>1,guard=>{},resources=>[],artifacts=>[$artifact],release=>sub {$released_recovery++}} };
+    my $proof = {schema_version=>1,artifact_kind=>'adaptive-route-v1',job_id=>'preview-recover',
+        request_sha256=>sha256_hex($encoded),guidance_reader_lifecycle=>[{provider_id=>'fixture-native',state=>'unconfirmed'}]};
+    my $method = $recover->can('recover');
+    open my $tamper, '>>:raw', $input_path or die $!; print {$tamper} ' '; close $tamper;
+    ok(!$method || !$method->($recover,'recover-one',$input_path,$proof,$resolver), 'changed request bytes cannot drive recovery');
+    is($called,0,'a changed request is rejected before resolving the provider');
+    open my $restore_input, '>:raw', $input_path or die $!; print {$restore_input} $encoded; close $restore_input;
+    ok(!$method || !$method->($recover,'recover-one',$input_path,$proof,$resolver), 'restart does not release an unconfirmed reader');
+    is($released_recovery,0,'unconfirmed restart preserves the provider artifact');
+    ok($journal2->read('recover-one'), 'unconfirmed recovery preserves the journal');
+    $proof->{guidance_reader_lifecycle}[0]{state}='reaped';
+    ok($method && $method->($recover,'recover-one',$input_path,$proof,$resolver), 'restart accepts matching reader proof');
+    is($released_recovery,1,'provider artifact is released once after proof');
+    ok(!$journal2->read('recover-one'), 'successful recovery removes the journal record');
 }
 done_testing();
