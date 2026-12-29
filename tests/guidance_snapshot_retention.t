@@ -348,4 +348,57 @@ SKIP: {
         is($released,1,'startup recovery invokes the provider-owned release');
     }
 }
+{
+    no warnings 'redefine';
+    my $registry = Plugins::BlissGuidance::ResourceLease->new;
+    my $released = 0;
+    local *Plugins::BetterCallBliss::Jobs::_guidance_lease_registry = sub {$registry};
+    local *Plugins::BetterCallBliss::Jobs::_prepare_guidance_request = sub {
+        $registry->hold('before-launch',{durable=>1,guard=>{},resources=>[],artifacts=>[],release=>sub {$released++}},[],[]);
+        die 'pre-launch preparation failed';
+    };
+    my $ok = eval { Plugins::BetterCallBliss::Jobs::_launch_optimizer({}, {}, {}); 1 };
+    ok(!$ok, 'optimizer preparation failure is propagated');
+    is($released,1, 'a lease acquired before a proven pre-launch failure is released');
+}
+{
+    no warnings 'redefine';
+    my $dir = File::Temp::tempdir(CLEANUP=>1);
+    my $registry = Plugins::BlissGuidance::ResourceLease->new;
+    my $released = 0;
+    local *Plugins::BetterCallBliss::Jobs::_guidance_lease_registry = sub {$registry};
+    local *Plugins::BetterCallBliss::Jobs::_prepare_guidance_request = sub {
+        $registry->hold('possibly-running',{durable=>1,guard=>{},resources=>[],artifacts=>[],release=>sub {$released++}},[],[]);
+        return 1;
+    };
+    local *Plugins::BetterCallBliss::Jobs::_remember_running = sub {1};
+    local *Plugins::BetterCallBliss::Jobs::_with_guidance_process_environment = sub {$_[2]->()};
+    local *Proc::Background::new = sub {die 'ambiguous launcher failure'};
+    my $ok = eval { Plugins::BetterCallBliss::Jobs::_launch_optimizer(
+        {result_path=>"$dir/result",stderr_path=>"$dir/stderr",request_path=>"$dir/request",native_command=>'bridge'}, {}, {}); 1 };
+    ok(!$ok, 'ambiguous optimizer launch failure is propagated');
+    is($released,0, 'a possibly started optimizer never releases its lease without proof');
+}
+{
+    no warnings 'redefine';
+    my $registry = Plugins::BlissGuidance::ResourceLease->new;
+    my ($released,$fail,@timers) = (0,1);
+    local *Plugins::BetterCallBliss::Jobs::_guidance_lease_registry = sub {$registry};
+    local *Plugins::BetterCallBliss::Jobs::_prepare_guidance_request = sub {
+        $registry->hold('retry-unstarted',{durable=>1,guard=>{},resources=>[],artifacts=>[],
+            release=>sub {die 'temporary' if $fail; $released++}},[],[]);
+        die 'pre-launch failure';
+    };
+    local *Slim::Utils::Timers::setTimer = sub {push @timers, [@_]};
+    my $job = {state=>'failed'};
+    eval { Plugins::BetterCallBliss::Jobs::_launch_optimizer($job, {}, {}) };
+    ok($job->{_guidance_unconfirmed_readers}, 'failed provider cleanup remains protected');
+    is($released,0, 'failed provider release has not succeeded');
+    ok(@timers, 'failed unstarted lease cleanup schedules a bounded retry');
+    $fail = 0;
+    my $retry = Plugins::BetterCallBliss::Jobs->can('_retry_unstarted_guidance');
+    $retry->($job,10) if $retry;
+    is($released,1, 'a later cleanup retry releases the known-unstarted lease');
+    ok(!$job->{_guidance_unconfirmed_readers}, 'successful retry clears cleanup protection');
+}
 done_testing();

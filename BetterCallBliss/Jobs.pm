@@ -401,6 +401,25 @@ sub _settle_guidance_leases {
     return 1;
 }
 
+sub _schedule_guidance_settlement_retry {
+    my ($job, $exit, $delay) = @_;
+    my $coordinator = $job->{_guidance_lease_coordinator};
+    return unless $job->{_guidance_unconfirmed_readers} && blessed($coordinator)
+        && $coordinator->can('retryable')
+        && eval { $coordinator->retryable($job->{request_path}, $job->{artifact}) };
+    $delay ||= 10;
+    my $history = $job_history;
+    Slim::Utils::Timers::setTimer(undef, time() + $delay, sub {
+        return unless $job_history && $history && $job_history eq $history;
+        if (_settle_guidance_leases($job, $exit)) {
+            _cleanup_scan_snapshot($job);
+            _remember_terminal($job) if ($job->{state} || '') ne 'running';
+            return;
+        }
+        _schedule_guidance_settlement_retry($job, $exit, $delay < 1800 ? $delay * 2 : 3600);
+    });
+}
+
 sub _json {
     return JSON::XS->new->utf8->canonical->pretty;
 }
@@ -841,6 +860,49 @@ sub _prepare_guidance_request {
 sub _launch_optimizer {
     my ($job, $built, $semantic_bundle) = @_;
     my $registry = _guidance_lease_registry($optimizer_supports_v3_reader_lifecycle);
+    my $launch_attempted = 0;
+    my $ok = eval { _launch_optimizer_inner($job, $built, $semantic_bundle, $registry, \$launch_attempted); 1 };
+    return 1 if $ok;
+    my $error = $@ || 'Could not start optimizer';
+    if (!$launch_attempted && $registry) {
+        $job->{_guidance_unconfirmed_readers} = 1;
+        $job->{_guidance_unstarted_registry} = $registry;
+        _retry_unstarted_guidance($job, 10);
+    }
+    die $error;
+}
+
+sub _retry_unstarted_guidance {
+    my ($job, $delay) = @_;
+    my $registry = $job && $job->{_guidance_unstarted_registry} or return;
+    my $released = eval { $registry->settle_all_unstarted };
+    my $coordinator = $job->{_guidance_lease_coordinator};
+    my $cleared = $released && (!$coordinator || (blessed($coordinator) && $coordinator->can('clear_unstarted_journal')
+        && eval { $coordinator->clear_unstarted_journal($job->{id}) }));
+    if ($released && $cleared) {
+        delete @{$job}{qw(_guidance_unconfirmed_readers _guidance_lease_coordinator
+            _guidance_unstarted_registry _guidance_unstarted_generation)};
+        if (($job->{state} || '') ne 'running') {
+            _cleanup_scan_snapshot($job);
+            _remember_terminal($job);
+        }
+        return 1;
+    }
+    $delay = 10 unless defined($delay) && $delay >= 10;
+    $delay = 3600 if $delay > 3600;
+    my $next = $delay < 1800 ? $delay * 2 : 3600;
+    my $generation = ++$job->{_guidance_unstarted_generation};
+    my $history = $job_history;
+    Slim::Utils::Timers::setTimer(undef, time() + $delay, sub {
+        return unless $job_history && $history && $job_history eq $history
+            && ($job->{_guidance_unstarted_generation} || 0) == $generation;
+        _retry_unstarted_guidance($job, $next);
+    });
+    return 0;
+}
+
+sub _launch_optimizer_inner {
+    my ($job, $built, $semantic_bundle, $registry, $launch_attempted) = @_;
     _prepare_guidance_request($job, $built, $semantic_bundle, $registry);
 
     open my $result_fh, '>', $job->{result_path}
@@ -864,6 +926,7 @@ sub _launch_optimizer {
     my ($process, $launch_error);
     eval {
         _with_guidance_process_environment($built, $optimizer_supports_provider_env, sub {
+            $$launch_attempted = 1;
             $process = Proc::Background->new(
                 {
                     die_upon_destroy => 1,
@@ -2159,7 +2222,9 @@ sub _poll {
         eval { $job->{artifact} = _json()->decode($payload) };
         $decode_error = $@;
     }
-    _settle_guidance_leases($job, $exit);
+    if (!_settle_guidance_leases($job, $exit) && defined($exit) && !ref($exit) && "$exit" eq '0') {
+        _schedule_guidance_settlement_retry($job, $exit, 10);
+    }
     if ($job->{artifact}) {
         Plugins::BetterCallBliss::GuidanceProviderDiscovery::dispatch_native_diagnostics(
             $job->{capability}->{discovered_guidance_providers},

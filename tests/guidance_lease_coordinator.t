@@ -165,4 +165,48 @@ is($released,1,'rejected bindings do not release or misattribute the resource');
     is($released_recovery,1,'provider artifact is released once after proof');
     ok(!$journal2->read('recover-one'), 'successful recovery removes the journal record');
 }
+{
+    my $journal3 = Plugins::BlissGuidance::LeaseJournal->new(tempdir(CLEANUP=>1));
+    my $coordinator3 = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new(
+        Plugins::BlissGuidance::ResourceLease->new,$journal3);
+    my $entry = {provider_id=>'fixture-provider',native_provider_id=>'fixture-native',resources=>[],artifacts=>[],
+        binding=>{job_id=>'preview-one',provider_id=>'fixture-native',request_sha256=>'a' x 64}};
+    ok($journal3->create('one',$entry), 'unstarted cleanup fixture recorded');
+    ok($journal3->create('other',{%$entry,binding=>{%{$entry->{binding}},job_id=>'preview-other'}}),
+        'different job fixture recorded');
+    my $clear = $coordinator3->can('clear_unstarted_journal');
+    ok($clear && !$clear->($coordinator3,'preview-one'), 'different job prevents journal cleanup');
+    ok($journal3->read('one') && $journal3->read('other'), 'mismatch preserves every journal record');
+    ok($journal3->remove('other'), 'different job fixture removed separately');
+    ok($clear && $clear->($coordinator3,'preview-one'), 'matching unstarted journal is cleared');
+    ok(!$journal3->read('one'), 'confirmed unstarted journal record is removed');
+}
+{
+    open my $restore_journal_request, '>:raw', $path or die $!;
+    print {$restore_journal_request} $json; close $restore_journal_request;
+    my $registry4 = Plugins::BlissGuidance::ResourceLease->new;
+    my $count = 0;
+    ok($registry4->hold('lease-journal',{durable=>1,guard=>{},resources=>[$resource],artifacts=>[],release=>sub {$count++}},[$resource],[]),
+        'journal cleanup retry fixture holds a lease');
+    my $journal4 = Plugins::BlissGuidance::LeaseJournal->new(tempdir(CLEANUP=>1));
+    my $coord4 = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new($registry4,$journal4);
+    ok($coord4->bind('preview-123-test',$path,[{lease_id=>'lease-journal',provider_id=>'native',plugin_provider_id=>'fixture-provider'}]),
+        'journal cleanup retry fixture binds');
+    my $real_remove = Plugins::BlissGuidance::LeaseJournal->can('remove');
+    my $remove_attempts = 0;
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::LeaseJournal::remove = sub {
+        return 0 if ++$remove_attempts == 1;
+        return $real_remove->(@_);
+    };
+    ok(!$coord4->settle($path,$result),'journal removal failure keeps settlement pending');
+    is($count,1,'provider is released once before journal removal');
+    ok($coord4->retryable($path,$result),'confirmed result allows a journal retry');
+    ok(!$coord4->retryable($path,{%$result,guidance_reader_lifecycle=>[{provider_id=>'native',state=>'unconfirmed'}]}),
+        'unconfirmed reader does not trigger a retry timer');
+    ok(!$coord4->retryable($path,{%$result,request_sha256=>'b' x 64}),
+        'mismatched request cannot trigger a retry timer');
+    ok($coord4->settle($path,$result),'journal removal can be retried after provider release');
+    is($count,1,'journal retry does not release the provider twice');
+}
 done_testing();

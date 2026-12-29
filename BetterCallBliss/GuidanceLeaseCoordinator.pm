@@ -88,12 +88,56 @@ sub settle {
         my $ok = $hash eq $binding->{request_sha256}
             && defined($request->{job_id}) && !ref($request->{job_id})
             && $request->{job_id} eq $binding->{job_id}
-            && $self->{registry}->settle_from_optimizer($entry->{lease_id}, $binding, $artifact);
+            && ($entry->{released} || $self->{registry}->settle_from_optimizer($entry->{lease_id}, $binding, $artifact));
+        $entry->{released} = 1 if $ok;
         $ok = 0 if $ok && $self->{journal} && !$self->{journal}->remove($entry->{lease_id});
         push @remaining, $entry unless $ok;
     }
     $self->{bindings} = \@remaining;
     return @remaining ? 0 : 1;
+}
+
+# Only schedule release retries when a bound successful result actually
+# contains an unambiguous completion state for a still-pending provider.
+sub retryable {
+    my ($self, $path, $artifact) = @_;
+    return 0 unless ref($artifact) eq 'HASH' && defined($artifact->{schema_version})
+        && !ref($artifact->{schema_version}) && "$artifact->{schema_version}" eq '1'
+        && defined($artifact->{artifact_kind}) && !ref($artifact->{artifact_kind})
+        && $artifact->{artifact_kind} =~ /\A(?:adaptive-route-v1|contextual-bridge-analysis-v1)\z/
+        && ref($artifact->{guidance_reader_lifecycle}) eq 'ARRAY';
+    my ($request,$hash) = _read_request($path);
+    return 0 unless $request;
+    for my $entry (@{$self->{bindings}}) {
+        my $binding = $entry->{binding};
+        next unless $hash eq $binding->{request_sha256}
+            && defined($request->{job_id}) && !ref($request->{job_id}) && $request->{job_id} eq $binding->{job_id}
+            && defined($artifact->{job_id}) && !ref($artifact->{job_id}) && $artifact->{job_id} eq $binding->{job_id}
+            && defined($artifact->{request_sha256}) && !ref($artifact->{request_sha256})
+            && $artifact->{request_sha256} eq $hash;
+        my @evidence = grep { ref($_) eq 'HASH' && defined($_->{provider_id}) && !ref($_->{provider_id})
+            && $_->{provider_id} eq $binding->{provider_id} } @{$artifact->{guidance_reader_lifecycle}};
+        return 1 if @evidence == 1 && defined($evidence[0]{state}) && !ref($evidence[0]{state})
+            && $evidence[0]{state} =~ /\A(?:reaped|not_started)\z/;
+    }
+    return 0;
+}
+
+# Only valid before the host has attempted to launch the optimizer.
+sub clear_unstarted_journal {
+    my ($self, $job_id) = @_;
+    return 1 unless $self->{journal};
+    my $ids = $self->{journal}->ids;
+    return 0 unless ref($ids) eq 'ARRAY';
+    for my $id (@$ids) {
+        my $record = $self->{journal}->read($id) or return 0;
+        return 0 unless ($record->{binding}{job_id} || '') eq $job_id;
+    }
+    for my $id (@$ids) {
+        return 0 unless $self->{journal}->remove($id);
+    }
+    $self->{bindings} = [];
+    return 1;
 }
 
 # Called only with a host-owned journal, request and result. Provider lookup is
