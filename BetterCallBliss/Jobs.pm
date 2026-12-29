@@ -114,6 +114,9 @@ sub init {
     $job_history = Plugins::BetterCallBliss::JobHistory->new($job_root);
     $history_recheck_scheduled = 0;
     for my $job ($job_history->load) {
+        # This flag is only an in-process optimization. After a restart,
+        # reconcile against the locked result and durable completion marker.
+        delete $job->{_guidance_recovered_needs_save};
         $job->{_guidance_recovery_pending} = 1 if $job->{_guidance_unconfirmed_readers};
         if (($job->{state} || '') eq 'running') {
             $job->{state} = 'failed';
@@ -151,17 +154,38 @@ sub _schedule_guidance_recovery {
         return unless $job_history && $job_history eq $scheduled_history;
         for my $job (values %jobs) {
             next unless $job->{_guidance_recovery_pending};
-            next unless _recover_guidance_job($job);
-            delete @{$job}{qw(_guidance_recovery_pending _guidance_unconfirmed_readers)};
-            eval { $job_history->save($job); 1 } or do {
-                $job->{_guidance_unconfirmed_readers} = 1;
-                $log->warn('Could not save recovered guidance lease state: ' . $@);
-            };
+            next unless _prepare_recovered_guidance($job);
+            _save_recovered_guidance($job, $job_history);
         }
         _prune_history();
         _schedule_guidance_recovery(_guidance_recovery_next_delay($delay))
             if grep { $_->{_guidance_recovery_pending} } values %jobs;
     });
+}
+
+# Once provider cleanup succeeded, a history-write retry must not call the
+# provider again: its journal may already have been removed.
+sub _prepare_recovered_guidance {
+    my $job = shift;
+    return 0 unless $job->{_guidance_recovery_pending};
+    return 1 if $job->{_guidance_recovered_needs_save};
+    return 0 unless _recover_guidance_job($job);
+    $job->{_guidance_recovered_needs_save} = 1;
+    return 1;
+}
+
+sub _save_recovered_guidance {
+    my ($job, $history) = @_;
+    return 0 unless $job->{_guidance_recovered_needs_save};
+    delete @{$job}{qw(_guidance_recovery_pending _guidance_unconfirmed_readers _guidance_recovered_needs_save)};
+    my $ok = eval { $history->save($job); 1 };
+    return 1 if $ok;
+    my $error = $@;
+    $job->{_guidance_unconfirmed_readers} = 1;
+    $job->{_guidance_recovery_pending} = 1;
+    $job->{_guidance_recovered_needs_save} = 1;
+    $log->warn('Could not save recovered guidance lease state: ' . $error);
+    return 0;
 }
 
 sub _recover_guidance_job {
@@ -209,15 +233,12 @@ sub _prune_history {
         } else {
             next unless _history_process_exited($job->{_history_optimizer_pid});
         }
-        # A long-running orphan may finish after the bounded startup retries.
-        # Recheck once while handling its normal history lifecycle.
-        my $recovered = $job->{_guidance_recovery_pending} && _recover_guidance_job($job);
-        delete @{$job}{qw(_guidance_recovery_pending _guidance_unconfirmed_readers)} if $recovered;
+        my $recovered = _prepare_recovered_guidance($job);
         delete @{$job}{qw(_history_orphaned _history_cleanup_pending _history_external_pending _history_launching)};
-        my $ok = eval { $job_history->save($job); 1 };
+        my $ok = $recovered ? _save_recovered_guidance($job, $job_history)
+            : eval { $job_history->save($job); 1 };
         unless ($ok) {
             $job->{_history_orphaned} = 1;
-            $job->{_guidance_unconfirmed_readers} = 1 if $recovered;
             $log->warn('Could not save preview history: ' . $@);
         }
     }

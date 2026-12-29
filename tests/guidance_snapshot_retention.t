@@ -407,4 +407,36 @@ is(Plugins::BetterCallBliss::Jobs::_guidance_recovery_next_delay(1800),3600,
     'orphan lease recovery caps retries at one hour');
 is(Plugins::BetterCallBliss::Jobs::_guidance_recovery_next_delay(3600),3600,
     'orphan lease recovery remains bounded while awaiting late proof');
+{
+    package RecoverySaveHistoryFixture;
+    sub save {
+        my ($self,$job)=@_;
+        $self->{attempts}++;
+        die 'temporary history failure' if $self->{attempts} == 1;
+        $self->{saved} = {%$job};
+        return 1;
+    }
+}
+{
+    no warnings 'redefine';
+    my $history = bless {}, 'RecoverySaveHistoryFixture';
+    my $job = {id=>'preview-123-recover',_guidance_recovery_pending=>1,_guidance_unconfirmed_readers=>1};
+    my $recoveries = 0;
+    local *Plugins::BetterCallBliss::Jobs::_recover_guidance_job = sub {$recoveries++; return 1};
+    my $prepare = Plugins::BetterCallBliss::Jobs->can('_prepare_recovered_guidance');
+    my $save = Plugins::BetterCallBliss::Jobs->can('_save_recovered_guidance');
+    ok($prepare && $save, 'history recovery provides a retryable persistence boundary');
+    if ($prepare && $save) {
+        ok($prepare->($job), 'first attempt recovers the provider lease');
+        ok(!$save->($job,$history), 'failed history save retains recovery protection');
+        ok($job->{_guidance_unconfirmed_readers} && $job->{_guidance_recovery_pending},
+            'history failure keeps job and artifacts protected');
+        ok($prepare->($job), 'the recovered state can be saved again');
+        is($recoveries,1, 'saving again does not release the provider a second time');
+        ok($save->($job,$history), 'later history save succeeds');
+        ok(!$job->{_guidance_unconfirmed_readers} && !$job->{_guidance_recovery_pending},
+            'successful persistence clears protection');
+        ok(!$history->{saved}{_guidance_unconfirmed_readers}, 'persisted history records completed recovery');
+    }
+}
 done_testing();

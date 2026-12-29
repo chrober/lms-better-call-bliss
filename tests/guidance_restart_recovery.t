@@ -76,5 +76,69 @@ if ($^O eq 'MSWin32') {
     ok($run->(), 'matching completed result settles the journal after restart');
     is($released,1,'provider controls release');
     ok(!$journal->read('lease'),'settled record removed');
+    my $after_restart = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new(
+        Plugins::BlissGuidance::ResourceLease->new,$journal);
+    ok(Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $after_restart,$journal,'preview-restart',$request_path,$result_path,$resolve),
+        'durable completed recovery can be reconciled again after a history save failure');
+    is($released,1,'reconciling completed recovery does not invoke provider release twice');
+    open $out, '>:raw', $result_path or die $!;
+    print {$out} $json->encode({%$proof,request_sha256=>'b' x 64}); close $out;
+    ok(!Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $after_restart,$journal,'preview-restart',$request_path,$result_path,$resolve),
+        'durable completion is not accepted for a modified result');
+}
+SKIP: {
+    skip 'restart recovery requires inherited Unix file locks', 9 if $^O eq 'MSWin32';
+    my $root = tempdir(CLEANUP=>1);
+    my $j = Plugins::BlissGuidance::LeaseJournal->new($root);
+    ok(!$j->ids->[0], 'empty crash fixture starts with no journal records');
+    my $fresh = sub { Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new(
+        Plugins::BlissGuidance::ResourceLease->new,$j) };
+    ok(!Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $fresh->(),$j,'preview-restart',$request_path,$result_path,$resolve),
+        'an empty journal alone never proves recovery');
+    open my $restore, '>:raw', $result_path or die $!;
+    print {$restore} $json->encode($proof); close $restore;
+    ok($j->create('last-lease', {provider_id=>'public',native_provider_id=>'native',resources=>[],
+        artifacts=>[$artifact],binding=>{job_id=>'preview-restart',provider_id=>'native',request_sha256=>$hash}}),
+        'last lease is recorded for crash-boundary fixture');
+    my $real_remove = Plugins::BlissGuidance::LeaseJournal->can('remove');
+    my $fail = 1;
+    no warnings 'redefine';
+    local *Plugins::BlissGuidance::LeaseJournal::remove = sub {
+        return 0 if $fail;
+        return $real_remove->(@_);
+    };
+    my $before = $released;
+    ok(!Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $fresh->(),$j,'preview-restart',$request_path,$result_path,$resolve),
+        'removal failure retains the final journal record');
+    is($released,$before+1,'provider releases once before the removal failure');
+    ok($j->read('last-lease'), 'the durable completion marker precedes removal of the final journal record');
+    $fail = 0;
+    ok(Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $fresh->(),$j,'preview-restart',$request_path,$result_path,$resolve),
+        'a fresh host finishes interrupted journal cleanup using the durable marker');
+    is($released,$before+1,'restarting after the marker does not release the provider twice');
+    ok(!$j->read('last-lease'),'the final journal record is removed after recovery');
+}
+SKIP: {
+    skip 'restart recovery requires inherited Unix file locks', 4 if $^O eq 'MSWin32';
+    my $root = tempdir(CLEANUP=>1);
+    my $j = Plugins::BlissGuidance::LeaseJournal->new($root);
+    ok($j->create('lease', {provider_id=>'public',native_provider_id=>'native',resources=>[],
+        artifacts=>[$artifact],binding=>{job_id=>'preview-restart',provider_id=>'native',request_sha256=>$hash}}),
+        'marker failure fixture holds a journal record');
+    no warnings 'redefine';
+    local *Plugins::BetterCallBliss::GuidanceRestartRecovery::_write_marker = sub {return 0};
+    my $coordinator = Plugins::BetterCallBliss::GuidanceLeaseCoordinator->new(
+        Plugins::BlissGuidance::ResourceLease->new,$j);
+    my $before = $released;
+    ok(!Plugins::BetterCallBliss::GuidanceRestartRecovery::recover(
+        $coordinator,$j,'preview-restart',$request_path,$result_path,$resolve),
+        'marker persistence failure leaves recovery incomplete');
+    is($released,$before+1,'provider had confirmed release before marker persistence');
+    ok($j->read('lease'),'marker persistence failure retains the journal record');
 }
 done_testing();

@@ -143,7 +143,7 @@ sub clear_unstarted_journal {
 # Called only with a host-owned journal, request and result. Provider lookup is
 # supplied by the host; journal contents never select an executable or path.
 sub recover {
-    my ($self, $id, $path, $artifact, $resolve) = @_;
+    my ($self, $id, $path, $artifact, $resolve, $before_remove) = @_;
     return 0 unless $self->{journal} && ref($resolve) eq 'CODE' && ref($artifact) eq 'HASH';
     my $record = $self->{journal}->read($id) or return 0;
     my ($request, $hash) = _read_request($path);
@@ -163,6 +163,7 @@ sub recover {
     return 0 unless ref($lease) eq 'HASH';
     return 0 unless $self->{registry}->recover_optimizer($id, $lease, $record->{resources},
         $record->{artifacts}, $binding, $artifact);
+    return 0 if defined($before_remove) && (ref($before_remove) ne 'CODE' || !$before_remove->($id, $record));
     return $self->{journal}->remove($id) ? 1 : 0;
 }
 
