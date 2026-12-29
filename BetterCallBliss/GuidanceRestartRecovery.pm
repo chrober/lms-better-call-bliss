@@ -2,7 +2,7 @@ package Plugins::BetterCallBliss::GuidanceRestartRecovery;
 
 use strict;
 use warnings;
-use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL :flock);
+use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL);
 use Digest::SHA qw(sha256_hex);
 use File::Spec ();
 use IO::Handle ();
@@ -43,23 +43,14 @@ sub _write_marker {
     return $journal->_sync_root ? 1 : 0;
 }
 
-# The optimizer inherits the exclusive result-file lock and writes a complete
-# result only after finish_readers. Keep the lock through reconciliation, so a
-# still-running writer cannot turn a partial result into apparent proof.
-# Windows launches do not currently provide that inherited-lock guarantee.
+# Keep the protected output handle open through reconciliation. Writer
+# exclusion alone is never proof: verify the exact native lifecycle as well.
 sub recover {
     my ($coordinator, $journal, $job_id, $request, $result, $resolve) = @_;
-    return 0 if $^O eq 'MSWin32';
     return 0 unless ref($coordinator) && ref($journal) && ref($resolve) eq 'CODE'
         && defined($job_id) && !ref($job_id) && defined($result) && !ref($result)
         && !-l $result && -f $result;
-    my @before = lstat($result);
-    return 0 unless @before && $before[7] <= 64 * 1024 * 1024;
-    return 0 unless sysopen(my $fh, $result, O_RDONLY);
-    binmode $fh, ':raw';
-    my @opened = stat($fh);
-    return 0 unless @opened && $before[0] == $opened[0] && $before[1] == $opened[1]
-        && flock($fh, LOCK_EX | LOCK_NB);
+    my $fh = $journal->open_completed_output($result, 64 * 1024 * 1024) or return 0;
     local $/;
     my $bytes = <$fh>;
     return 0 unless defined($bytes) && length($bytes) <= 64 * 1024 * 1024;

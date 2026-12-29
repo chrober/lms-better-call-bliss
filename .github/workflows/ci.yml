@@ -5,6 +5,17 @@ on:
   pull_request:
 
 jobs:
+  windows-lease-recovery:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native Windows writer exclusion and lease recovery
+        shell: pwsh
+        run: |
+          $perl = 'C:\Strawberry\perl\bin\perl.exe'
+          & $perl -MWin32API::File tests/guidance_restart_recovery.t
+          exit $LASTEXITCODE
+
   perl:
     runs-on: ubuntu-latest
     steps:

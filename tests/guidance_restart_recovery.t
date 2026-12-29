@@ -36,11 +36,9 @@ ok(!$run->(), 'missing result is not proof');
 open my $out, '>:raw', $result_path or die $!; print {$out} '{'; close $out;
 ok(!$run->(), 'partial result is not proof');
 open $out, '>:raw', $result_path or die $!; print {$out} $json->encode($proof); close $out;
-if ($^O eq 'MSWin32') {
-    ok(!$run->(), 'Windows recovery fails closed without inherited lock guarantee');
-} else {
+{
     open my $lock, '+<:raw', $result_path or die $!;
-    flock($lock, LOCK_EX|LOCK_NB) or die $!;
+    flock($lock, LOCK_EX|LOCK_NB) or die $! unless $^O eq 'MSWin32';
     ok(!$run->(), 'active writer prevents recovery');
     close $lock;
     my $bad = {%$proof,job_id=>'wrong'};
@@ -89,7 +87,6 @@ if ($^O eq 'MSWin32') {
         'durable completion is not accepted for a modified result');
 }
 SKIP: {
-    skip 'restart recovery requires inherited Unix file locks', 9 if $^O eq 'MSWin32';
     my $root = tempdir(CLEANUP=>1);
     my $j = Plugins::BlissGuidance::LeaseJournal->new($root);
     ok(!$j->ids->[0], 'empty crash fixture starts with no journal records');
@@ -124,7 +121,6 @@ SKIP: {
     ok(!$j->read('last-lease'),'the final journal record is removed after recovery');
 }
 SKIP: {
-    skip 'restart recovery requires inherited Unix file locks', 4 if $^O eq 'MSWin32';
     my $root = tempdir(CLEANUP=>1);
     my $j = Plugins::BlissGuidance::LeaseJournal->new($root);
     ok($j->create('lease', {provider_id=>'public',native_provider_id=>'native',resources=>[],

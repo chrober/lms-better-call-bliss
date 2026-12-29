@@ -9,7 +9,7 @@ my %canonical = (
     'BetterCallBliss/Plugins/BlissGuidance/ResourceLease.pm'
         => '51650cc4bff8cd7013d2376d88d4af6bc35cb9a42a7c92cf573e9f0beb31de08',
     'BetterCallBliss/Plugins/BlissGuidance/LeaseJournal.pm'
-        => 'dbe14c0d2e2fe4f911567875ea28904c4c304cc325d30b39ca0f7904b02c1725',
+        => '63432d8523f74d73c81827a76752f74a6ca7d04624cd213d09bcb3fd473f0522',
     'BetterCallBliss/Plugins/BlissGuidance/SettingsModel.pm'
         => '0f9718d4325a071fb9b9480b04d4f23885994136b3209ae5318c73f4514f224b',
     'BetterCallBliss/Plugins/BlissGuidance/Policy.pm'

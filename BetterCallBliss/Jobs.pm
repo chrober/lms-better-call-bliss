@@ -132,10 +132,8 @@ sub init {
     }
     _prune_history();
     # Providers and late native completion proofs may not yet be available.
-    # Retry only while an orphan actually requires recovery; Windows cannot
-    # yet establish the inherited-lock guarantee required for reconciliation.
-    _schedule_guidance_recovery(10) if $^O ne 'MSWin32'
-        && grep { $_->{_guidance_recovery_pending} } values %jobs;
+    # Retry only while an orphan actually requires recovery.
+    _schedule_guidance_recovery(10) if grep { $_->{_guidance_recovery_pending} } values %jobs;
 }
 
 sub _guidance_recovery_next_delay {
@@ -146,7 +144,11 @@ sub _guidance_recovery_next_delay {
 
 sub _schedule_guidance_recovery {
     my $delay = shift;
-    return if $^O eq 'MSWin32';
+    if ($^O eq 'MSWin32') {
+        local @INC = (File::Basename::dirname(__FILE__), @INC);
+        return unless eval { require Plugins::BlissGuidance::LeaseJournal;
+            Plugins::BlissGuidance::LeaseJournal->recovery_supported };
+    }
     $delay = 10 unless defined($delay) && $delay >= 10;
     $delay = 3600 if $delay > 3600;
     my $scheduled_history = $job_history;
