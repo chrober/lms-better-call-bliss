@@ -128,15 +128,26 @@ sub init {
         $jobs{$job->{id}} = $job;
     }
     _prune_history();
-    # Providers may not yet be registered during plugin initialization.
-    # Retry a few times after startup, without a permanent polling timer.
-    _schedule_guidance_recovery(0) if grep { $_->{_guidance_recovery_pending} } values %jobs;
+    # Providers and late native completion proofs may not yet be available.
+    # Retry only while an orphan actually requires recovery; Windows cannot
+    # yet establish the inherited-lock guarantee required for reconciliation.
+    _schedule_guidance_recovery(10) if $^O ne 'MSWin32'
+        && grep { $_->{_guidance_recovery_pending} } values %jobs;
+}
+
+sub _guidance_recovery_next_delay {
+    my $delay = shift;
+    return 20 unless defined($delay) && $delay >= 10;
+    return $delay < 1800 ? $delay * 2 : 3600;
 }
 
 sub _schedule_guidance_recovery {
-    my $attempt = shift;
+    my $delay = shift;
+    return if $^O eq 'MSWin32';
+    $delay = 10 unless defined($delay) && $delay >= 10;
+    $delay = 3600 if $delay > 3600;
     my $scheduled_history = $job_history;
-    Slim::Utils::Timers::setTimer(undef, time() + 10, sub {
+    Slim::Utils::Timers::setTimer(undef, time() + $delay, sub {
         return unless $job_history && $job_history eq $scheduled_history;
         for my $job (values %jobs) {
             next unless $job->{_guidance_recovery_pending};
@@ -148,8 +159,8 @@ sub _schedule_guidance_recovery {
             };
         }
         _prune_history();
-        _schedule_guidance_recovery($attempt + 1)
-            if $attempt < 5 && grep { $_->{_guidance_recovery_pending} } values %jobs;
+        _schedule_guidance_recovery(_guidance_recovery_next_delay($delay))
+            if grep { $_->{_guidance_recovery_pending} } values %jobs;
     });
 }
 

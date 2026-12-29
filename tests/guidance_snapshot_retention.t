@@ -401,4 +401,10 @@ SKIP: {
     is($released,1, 'a later cleanup retry releases the known-unstarted lease');
     ok(!$job->{_guidance_unconfirmed_readers}, 'successful retry clears cleanup protection');
 }
+is(Plugins::BetterCallBliss::Jobs::_guidance_recovery_next_delay(10),20,
+    'orphan lease recovery backs off after an unavailable proof');
+is(Plugins::BetterCallBliss::Jobs::_guidance_recovery_next_delay(1800),3600,
+    'orphan lease recovery caps retries at one hour');
+is(Plugins::BetterCallBliss::Jobs::_guidance_recovery_next_delay(3600),3600,
+    'orphan lease recovery remains bounded while awaiting late proof');
 done_testing();
