@@ -6,9 +6,9 @@ separate `chrober/bliss-playlist-optimizer` repository.
 
 Latest packaged optimizer source:
 
-- Optimizer release: `v0.2.10`
-- Optimizer commit: `5ecde057a62f71bc7cc0448448336bce52bbc583`
-- Program contract: `0.2.10`, core API `0.1`, guidance SPI `2`
+- Optimizer release: `v0.3.0`
+- Optimizer commit: `3c93d43a06ec4f4d045dd1d908c994caa5d2aa90`
+- Program contract: `0.3.0`, core API `0.1`, guidance SPI `3`
 
 The GitHub release workflow downloads the optimizer release above, verifies its
 published `.sha256` file, places the binaries below the matching

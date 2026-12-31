@@ -65,8 +65,8 @@ Difficult-transition improvement adds only candidates that pass the native conte
 trigger, acoustic-improvement, uniqueness, and repeat gates, up to the per-job
 budget. Opaque Bliss row identities are validated, resolved read-only through
 `bliss.db` to local LMS tracks immediately after Preview, and frozen as LMS
-URLs. The result shows every addition and every transition decision. Last.fm
-track and artist guidance is optional and failure-tolerant; ListenBrainz remains later.
+URLs. The result shows every addition and every transition decision. Optional
+guidance from enabled compatible providers is failure-tolerant.
 
 Variation is a per-job percentage downstream of the scoring strategy. Zero
 keeps strict best-match membership, while higher values use reproducible

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0
+
+- Use SPIv3 guidance providers for previews and Bliss me there.
+- Preserve provider sessions across multi-gap improvements with newly inserted anchors.
+- Recover and release provider resource leases safely after interrupted jobs.
+
 ## 0.22.22
 
 - Retain WARN as the default plugin log level.
