@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1
+
+- Fix preview and route startup when a guidance provider supplies JSON::PP booleans.
+
 ## 0.23.0
 
 - Use SPIv3 guidance providers for previews and Bliss me there.

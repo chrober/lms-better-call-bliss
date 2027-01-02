@@ -3,6 +3,7 @@ use warnings;
 use FindBin;
 use Test::More;
 use JSON::XS ();
+use JSON::PP ();
 
 BEGIN {
     package main;
@@ -363,6 +364,20 @@ like($duration_json, qr/"source_ms"\s*:\s*120000\b/,
 my $v3_types = {guidance_addons => [{spi_version => '3'}]};
 Plugins::BetterCallBliss::RequestBuilder::normalize_request_types($v3_types);
 like(JSON::XS->new->encode($v3_types), qr/"spi_version"\s*:\s*3(?:[,}])/, 'native SPI version is serialized as a JSON integer');
+my $provider_booleans = {guidance_addons => [{spi_version=>3, options=>{
+    lastmix_graph_persistence=>JSON::PP::true,
+    future_option=>{nested=>[JSON::PP::false, JSON::PP::true]},
+}}]};
+Plugins::BetterCallBliss::RequestBuilder::normalize_request_types($provider_booleans);
+my $provider_encoded = eval { JSON::XS->new->canonical->encode($provider_booleans) };
+ok(defined($provider_encoded), 'provider-owned JSON::PP booleans can be serialized in an optimizer request') or diag $@;
+if (defined $provider_encoded) {
+    my $roundtrip = JSON::XS->new->decode($provider_encoded);
+    my $options = $roundtrip->{guidance_addons}[0]{options};
+    ok(JSON::XS::is_bool($options->{lastmix_graph_persistence}) && $options->{lastmix_graph_persistence}, 'provider true remains a JSON true');
+    ok(JSON::XS::is_bool($options->{future_option}{nested}[0]) && !$options->{future_option}{nested}[0], 'nested provider false remains a JSON false');
+    ok(JSON::XS::is_bool($options->{future_option}{nested}[1]) && $options->{future_option}{nested}[1], 'nested provider true remains a JSON true');
+}
 my $within_built = Plugins::BetterCallBliss::RequestBuilder::build_reorder_request(
     7, 'preview-duration-within', '/tmp/semantic-evidence.json', {
         addition_purpose => 'extend_playlist', addition_amount_mode => 'target_duration',

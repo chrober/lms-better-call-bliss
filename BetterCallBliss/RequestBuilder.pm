@@ -1,6 +1,7 @@
 package Plugins::BetterCallBliss::RequestBuilder;
 
 use strict;
+use JSON::PP ();
 use JSON::XS ();
 use Scalar::Util qw(blessed);
 use Time::HiRes qw(time);
@@ -84,6 +85,20 @@ sub _normalize_booleans {
     }
 }
 
+# Providers may use JSON::PP booleans. JSON::XS does not serialize those on
+# all Lyrion Perl installations, so translate them without changing other data.
+sub _normalize_provider_json_booleans {
+    my $value = shift;
+    return $value ? JSON::XS::true : JSON::XS::false if JSON::PP::is_bool($value);
+    if (ref($value) eq 'HASH') {
+        return {map { $_ => _normalize_provider_json_booleans($value->{$_}) } keys %$value};
+    }
+    if (ref($value) eq 'ARRAY') {
+        return [map { _normalize_provider_json_booleans($_) } @$value];
+    }
+    return $value;
+}
+
 sub _normalize_feature_weights {
     my $request = shift;
     return unless ref($request->{scoring}) eq 'HASH';
@@ -153,6 +168,7 @@ sub normalize_request_types {
                     || $entry->{target_percent} > 100);
     }
     for my $addon (@{$request->{guidance_addons} || []}) {
+        $addon = _normalize_provider_json_booleans($addon);
         _normalize_integers($addon, 'spi_version') if ref($addon) eq 'HASH';
     }
     _normalize_integers(
